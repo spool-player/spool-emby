@@ -18,6 +18,35 @@ const browseFilters = ['filters', 'genres', 'officialRatings', 'tags', 'years', 
     'hasThemeSong', 'hasThemeVideo', 'isMissing', 'isUnaired'];
 const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
 
+// PlaybackInfo is the authority for the selected edition, not catalogue details.
+function playbackMetadata(media, direct) {
+    const integer = (value, max) => typeof value === 'number' && Number.isInteger(value)
+        && value >= 0 && value <= max ? value : undefined;
+    const positive = value => {
+        if (typeof value === 'number')
+            return Number.isSafeInteger(value) && value > 0 ? value : undefined;
+        if (typeof value !== 'string' || !/^\d+$/.test(value))
+            return undefined;
+        const digits = value.replace(/^0+/, '');
+        return digits && (digits.length < 19 || (digits.length === 19 && digits <= '9223372036854775807'))
+            ? digits : undefined;
+    };
+    const video = (media.MediaStreams || []).find(s => s.Type === 'Video') || {};
+    const bitrate = integer(media.Bitrate, 1e12);
+    const width = integer(video.Width, 2147483647);
+    const height = integer(video.Height, 2147483647);
+    const sizeBytes = positive(media.Size);
+    const runtimeTicks = positive(media.RunTimeTicks);
+    const source = bitrate !== undefined || width !== undefined || height !== undefined
+        || sizeBytes !== undefined || runtimeTicks !== undefined
+        ? { bitrate: bitrate === undefined ? 0 : bitrate, width: width === undefined ? 0 : width,
+            height: height === undefined ? 0 : height, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    // Negotiated URLs and quality ceilings do not describe actual output bytes.
+    const delivery = direct && (bitrate !== undefined || sizeBytes !== undefined || runtimeTicks !== undefined)
+        ? { bitrate: bitrate, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    return { source: source, delivery: delivery };
+}
+
 function quoted(value) {
     return String(value || '').replace(/["\\\r\n]/g, '');
 }
@@ -415,13 +444,13 @@ export function createSource(configuration, sourceHost) {
                     host.log('trace', 'Emby seek-preview availability', { enabled: args.videoPreviews !== false,
                         available: Boolean(preview), reason: args.videoPreviews === false ? 'disabled'
                             : preview ? 'available' : 'no_matching_thumbnail_index' });
-                return { url: url, headers: { 'X-Emby-Token': token }, variantId: String(source.Id),
+                return Object.assign({ url: url, headers: { 'X-Emby-Token': token }, variantId: String(source.Id),
                     playSessionId: playback.PlaySessionId || '', playMethod: playMethod,
                     container: ((playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer)
                         || source.Container || '').split(',')[0],
                     streams: (source.MediaStreams || []).map(stream),
                     segments: segments(source.Chapters ? source : raw),
-                    trickplay: preview };
+                    trickplay: preview }, playbackMetadata(source, playMethod === 'DirectPlay'));
             });
         },
         segments: (args, host) => request(host, 'GET', userPath('/Items/' + segment(args.itemId)), { Fields: 'Chapters' })
