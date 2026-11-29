@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // The DeviceProfile Emby negotiates playback against, built from what
 // Spool reports this device decodes and the ceiling the viewer chose.
+import { records, text } from './dto.mjs';
+import { videoStreams } from './items.mjs';
 
 const hlsPreference = ['hevc', 'h264', 'av1', 'vp9'];
-const subtitleFormats = ['srt', 'ass', 'ssa', 'vtt', 'pgssub', 'dvdsub'];
+const textSubtitles = ['srt', 'ass', 'ssa', 'vtt'];
+const subtitleFormats = textSubtitles.concat('pgssub', 'dvdsub');
 
 export function maxBitrate(context, inLocalNetwork) {
     return context.maxBitrate || (context.unlimitedLocalNetwork && inLocalNetwork ? 1000000000 : 0)
@@ -44,20 +47,26 @@ export function deviceProfile(context, inLocalNetwork) {
         CodecProfiles: height > 0 ? [{ Type: 'Video', Conditions: [{
             Condition: 'LessThanEqual', Property: 'Height', Value: String(height), IsRequired: true
         }] }] : [],
-        // The host can play embedded subtitles; sidecars must be burned by Emby.
-        SubtitleProfiles: [].concat(...subtitleFormats.map(f => [{ Format: f, Method: 'Embed' },
-            { Format: f, Method: 'Encode' }])),
+        // The host can play embedded tracks and fetch same-origin sidecars.
+        SubtitleProfiles: [].concat(...subtitleFormats.map(f => [{ Format: f, Method: 'Embed' }]
+            .concat(textSubtitles.includes(f) ? [{ Format: f, Method: 'External' }] : [], { Format: f, Method: 'Encode' }))),
         ResponseProfiles: []
     };
 }
 
 // A remux preference is not permission to serve the unbounded original file.
-export function canCopySource(source, context, inLocalNetwork) {
+export function canCopySource(source, context, inLocalNetwork, audio) {
     if (source.Bitrate > maxBitrate(context, inLocalNetwork))
+        return false;
+    const ceiling = context.maxBitrate || (!(context.unlimitedLocalNetwork && inLocalNetwork) && context.preferredMaxBitrate);
+    if (ceiling && (typeof source.Bitrate !== 'number' || !Number.isFinite(source.Bitrate) || source.Bitrate <= 0))
         return false;
     const height = maxHeight(context);
     const codecs = (context.videoCodecs || []).map(c => String(c).trim().toLowerCase());
-    return (source.MediaStreams || []).filter(s => s.Type === 'Video').every(video =>
-        (!height || (video.Height > 0 && video.Height <= height))
-        && (!context.restrictVideoCodecs || codecs.indexOf(String(video.Codec || '').toLowerCase()) >= 0));
+    const videos = videoStreams(source.MediaStreams);
+    if (!videos.length && (height || context.restrictVideoCodecs))
+        return audio === true || (audio === undefined && records(source.MediaStreams).some(s => s.Type === 'Audio'));
+    return videos.every(video =>
+        (!height || (Number.isSafeInteger(video.Height) && video.Height > 0 && video.Height <= height))
+        && (!context.restrictVideoCodecs || codecs.includes(text(video.Codec).toLowerCase())));
 }

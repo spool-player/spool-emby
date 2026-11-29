@@ -15,6 +15,7 @@ import { settingsContracts } from './settings.mjs';
 import { remoteContracts } from './remote.mjs';
 import { connectContracts } from './connect.mjs';
 import { downloadContracts } from './downloads.mjs';
+import { hardeningContracts } from './hardening.mjs';
 let step = 'start';
 function check(value, message) {
     if (!value)
@@ -345,7 +346,8 @@ export function run() {
         'GET /Genres': { Items: [{ Name: 'Drama' }] },
         'GET /Years': { Items: [{ Name: '2020' }] },
         'POST /Items/film/PlaybackInfo': call => respond({ PlaySessionId: 'session', MediaSources: [
-            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4' },
+            { Id: 'theatrical', SupportsDirectPlay: true, Container: 'mp4', Chapters: film.Chapters,
+                RunTimeTicks: film.RunTimeTicks, MediaStreams: [{ Index: 0, Type: 'Video', Codec: 'h264' }] },
             { Id: 'extended', SupportsDirectPlay: call.body.MediaSourceId !== 'extended',
                 SupportsDirectStream: false, Container: 'mkv',
                 TranscodingUrl: call.body.EnableDirectPlay ? '/videos/film/master.m3u8?x=1'
@@ -379,8 +381,8 @@ export function run() {
                 'filtered nonempty backend pages advance by their raw row count');
             return a.browse({ limit: 1, offset: 2 }, emby.host);
         }).then(page => {
-            check(page.seekable === true && emby.calls[emby.calls.length - 1].url.indexOf('StartIndex=2') > 0,
-                'a seekable listing starts at a requested row');
+            check(page.seekable === false && emby.calls[emby.calls.length - 1].url.indexOf('StartIndex=2') > 0,
+                'a listing starts at a requested row but malformed rows disable seekable mode');
             return fails(() => a.browse({ limit: 1, offset: 1.5 }, emby.host), 'invalid_cursor');
         }).then(() => {
             return fails(() => a.browse({ cursor: '../1' }, emby.host), 'invalid_cursor');
@@ -512,7 +514,8 @@ export function run() {
             check(events[3][0] === 'changed' && events[3][1].itemId === 'film', 'user data changes');
             check(events[4][0] === 'changed', 'library changes');
         }).then(qualityContract).then(baselineRepairs).then(capabilityAvailability).then(lanDiscovery)
-        .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts).then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts);
+        .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts)
+        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts);
 }
 
 function qualityContract() {

@@ -29,7 +29,9 @@ export function createConnectFlow(ui) {
             phase = 'error';
             pin = '';
         }
-        publish(typeof error === 'string' ? error : error.message);
+        const code = typeof error === 'string' ? error : error && (error.code || error.message);
+        publish(['connect_expired', 'connect_server_mismatch', 'invalid_connect_response'].includes(code)
+            ? code : 'connect_unavailable');
     }
     function schedule(id) {
         ui.schedule(() => poll(id), 2000);

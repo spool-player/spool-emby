@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Stateless setup operations: the login screen owns the short-lived PIN and
 // memberships, so adding an approved origin may recreate the draft source.
+import { http, itemId, object, records } from './dto.mjs';
 const origin = 'https://connect.emby.media';
 
 function text(value) {
@@ -14,10 +15,17 @@ function form(values) {
 }
 
 function json(response) {
+    if (!response || !Number.isInteger(response.status))
+        throw new Error('connect_unavailable');
     if (response.status < 200 || response.status >= 300)
         throw new Error(response.status === 404 || response.status === 410 ? 'connect_expired' : 'connect_unavailable');
-    try { return JSON.parse(response.body); }
+    try {
+        const result = JSON.parse(response.body);
+        if (object(result) || Array.isArray(result))
+            return result;
+    }
     catch (error) { throw new Error('invalid_connect_response'); }
+    throw new Error('invalid_connect_response');
 }
 
 export function createConnect(device, normalizeServer, headers, info) {
@@ -27,7 +35,7 @@ export function createConnect(device, normalizeServer, headers, info) {
         const base = normalizeServer(value);
         // Cloud and local authentication roles must never cross, even if a
         // malformed membership advertises Connect itself as a media server.
-        if (/^https?:\/\/connect\.emby\.media(?::\d+)?(?:\/|$)/i.test(base))
+        if (/^https?:\/\/connect\.emby\.media\.?(?::\d+)?(?:\/|$)/i.test(base))
             throw new Error('invalid_server');
         return base;
     }
@@ -39,7 +47,7 @@ export function createConnect(device, normalizeServer, headers, info) {
         const encoded = form(values || {});
         if (method === 'POST')
             requestHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-        return host.http(origin + '/service/' + path + (method === 'GET' && encoded ? '?' + encoded : ''), {
+        return http(host, origin + '/service/' + path + (method === 'GET' && encoded ? '?' + encoded : ''), {
             method: method, headers: requestHeaders, body: method === 'POST' ? encoded : ''
         }).then(json);
     }
@@ -66,7 +74,7 @@ export function createConnect(device, normalizeServer, headers, info) {
                 if (!Array.isArray(servers) || servers.length > 128)
                     throw new Error('invalid_connect_response');
                 const memberships = [];
-                for (const entry of servers) {
+                for (const entry of records(servers)) {
                     const addresses = [];
                     for (const value of [entry.LocalAddress, entry.Url]) {
                         if (!value)
@@ -77,9 +85,12 @@ export function createConnect(device, normalizeServer, headers, info) {
                                 addresses.push(address);
                         } catch (error) {}
                     }
-                    if (addresses.length)
-                        memberships.push({ id: text(entry.SystemId), name: String(entry.Name || entry.SystemId),
-                            addresses: addresses, accessKey: text(entry.AccessKey), userId: userId });
+                    if (addresses.length) {
+                        try {
+                            memberships.push({ id: text(entry.SystemId), name: typeof entry.Name === 'string' ? entry.Name : entry.SystemId,
+                                addresses: addresses, accessKey: text(entry.AccessKey), userId: userId });
+                        } catch (error) {} // One malformed membership need not discard other servers.
+                    }
                 }
                 // The Connect account token is deliberately not returned to QML.
                 return { memberships: memberships };
@@ -95,16 +106,18 @@ export function createConnect(device, normalizeServer, headers, info) {
                     throw new Error('connect_server_mismatch');
                 const exchangeHeaders = headers(false);
                 exchangeHeaders['X-Emby-Token'] = accessKey;
-                return host.http(base + '/emby/Connect/Exchange?' + form({ format: 'json', ConnectUserId: connectUserId }), {
+                return http(host, base + '/emby/Connect/Exchange?' + form({ format: 'json', ConnectUserId: connectUserId }), {
                     method: 'GET', headers: exchangeHeaders
                 }).then(json).then(result => {
                     const localUserId = text(result.LocalUserId);
+                    if (!itemId(localUserId))
+                        throw new Error('invalid_connect_response');
                     const localToken = text(result.AccessToken);
                     if (result.ServerId && result.ServerId !== serverId)
                         throw new Error('connect_server_mismatch');
                     const localHeaders = headers(false);
                     localHeaders['X-Emby-Token'] = localToken;
-                    return host.http(base + '/emby/Users/' + encodeURIComponent(localUserId), {
+                    return http(host, base + '/emby/Users/' + encodeURIComponent(localUserId), {
                         method: 'GET', headers: localHeaders
                     }).then(json).then(user => {
                         if (!user || user.Id !== localUserId)
