@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Outbound session control. Inbound websocket commands remain in events.mjs.
-import { ticks } from './items.mjs';
+import { mediaSources, rows, ticks, tracks } from './items.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
+import { id as stringId, itemId, object, text } from './dto.mjs';
 
 const transport = { pause: 'Pause', unpause: 'Unpause', stop: 'Stop', next: 'NextTrack', previous: 'PreviousTrack' };
 const advanced = {
@@ -12,17 +13,11 @@ const advanced = {
     ToggleFullscreen: 'Fullscreen', VolumeUp: 'Volume up', VolumeDown: 'Volume down'
 };
 const repeatModes = ['RepeatNone', 'RepeatAll', 'RepeatOne'];
-function identity(value) {
-    return typeof value === 'string' && value.length > 0 && value.length <= 1024 ? value
-        : Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
-}
+const identity = value => (typeof value !== 'string' || value.length <= 1024) ? stringId(value) : undefined;
 function position(value) {
     if (typeof value !== 'string' || value[0] === '-')
         throw new Error('invalid_position');
     return wireJson(tickInteger(value));
-}
-function rows(value) {
-    return Array.isArray(value) ? value : value && Array.isArray(value.Items) ? value.Items : [];
 }
 function knownTicks(value) {
     const decimal = ticks(value);
@@ -46,12 +41,12 @@ export function createRemote(options) {
     }
     function targetId(args) {
         guard();
-        if (typeof args.targetId !== 'string' || !identity(args.targetId))
+        if (typeof args.targetId !== 'string' || !itemId(args.targetId) || !identity(args.targetId))
             throw new Error('invalid_target');
         return args.targetId;
     }
     function controllable(session) {
-        return session && identity(session.Id) && session.DeviceId !== (device.id || 'spool')
+        return session && itemId(session.Id) && identity(session.Id) && session.DeviceId !== (device.id || 'spool')
             && (emby ? session.SupportsRemoteControl === true
                 : session.Capabilities && session.Capabilities.SupportsMediaControl === true);
     }
@@ -69,7 +64,7 @@ export function createRemote(options) {
     }
     function session(host, id) {
         return request(host, 'GET', '/Sessions', query(id)).then(result => {
-            const found = rows(result).find(row => String(row.Id) === id && controllable(row));
+            const found = rows(result).find(row => controllable(row) && String(row.Id) === id);
             if (!found) {
                 targets.delete(id);
                 snapshots.delete(id);
@@ -128,9 +123,9 @@ export function createRemote(options) {
     function normalize(raw) {
         const play = raw.PlayState || {};
         const media = raw.NowPlayingItem;
-        const result = { state: media && identity(media.Id) ? play.IsPaused === true ? 'paused' : 'playing' : 'stopped',
+        const result = { state: media && itemId(media.Id) ? play.IsPaused === true ? 'paused' : 'playing' : 'stopped',
             commands: commands(raw) };
-        if (media && identity(media.Id)) {
+        if (media && itemId(media.Id)) {
             result.item = item(media);
             result.runtimeTicks = knownTicks(media.RunTimeTicks);
             result.preview = raw.preview;
@@ -150,18 +145,19 @@ export function createRemote(options) {
         if (play.PlaybackOrder === 'Shuffle' || play.PlaybackOrder === 'Default')
             result.shuffled = play.PlaybackOrder === 'Shuffle';
         result.currentEntryId = identity(raw.PlaylistItemId);
-        const mediaSource = play.MediaSource || (media && (media.MediaSources || []).find(source => source.Id === play.MediaSourceId));
-        const streams = mediaSource && mediaSource.MediaStreams || media && media.MediaStreams;
+        const mediaSource = object(play.MediaSource) ? play.MediaSource
+            : media && mediaSources(media.MediaSources).find(source => identity(source.Id) === identity(play.MediaSourceId));
+        const streams = mediaSource ? mediaSource.MediaStreams : media && media.MediaStreams;
         if (Array.isArray(streams)) {
             for (const kind of ['Audio', 'Subtitle']) {
                 const seen = new Set();
-                result[kind === 'Audio' ? 'audioTracks' : 'subtitleTracks'] = streams.filter(stream => {
-                    if (stream.Type !== kind || !Number.isInteger(stream.Index) || stream.Index < 0 || seen.has(stream.Index))
+                result[kind === 'Audio' ? 'audioTracks' : 'subtitleTracks'] = tracks(streams).filter(stream => {
+                    if (stream.Type !== kind || seen.has(stream.Index))
                         return false;
                     seen.add(stream.Index);
                     return true;
                 }).slice(0, 128).map(stream => ({ id: String(stream.Index),
-                    label: stream.DisplayTitle || stream.Title || [stream.Language, stream.Codec].filter(Boolean).join(' · ')
+                    label: text(stream.DisplayTitle) || text(stream.Title) || [text(stream.Language), text(stream.Codec)].filter(Boolean).join(' · ')
                         || 'Track ' + (stream.Index + 1), selected: stream.Index === play[kind + 'StreamIndex'] }));
             }
         }
@@ -170,12 +166,11 @@ export function createRemote(options) {
     }
     function hydrate(host, id, raw, videoPreviews) {
         const media = raw.NowPlayingItem;
-        if (!media || !identity(media.Id)) {
+        if (!media || !itemId(media.Id)) {
             mediaCache.delete(id);
             return Promise.resolve(raw);
         }
-        const key = String(media.Id) + ':' + String((raw.PlayState || {}).MediaSourceId || '')
-            + ':' + (videoPreviews !== false);
+        const key = JSON.stringify([itemId(media.Id), identity((raw.PlayState || {}).MediaSourceId), videoPreviews !== false]);
         let cached = mediaCache.get(id);
         if (!cached || cached.key !== key) {
             const details = request(host, 'GET', userPath('/Items/') + encodeURIComponent(media.Id),
@@ -216,8 +211,8 @@ export function createRemote(options) {
             const seen = new Set();
             const metadata = new Map();
             for (const entry of entries) {
-                const entryId = identity(entry.PlaylistItemId);
-                if (!identity(entry.Id) || entryId === undefined || seen.has(entryId))
+                const entryId = identity(entry && entry.PlaylistItemId);
+                if (!entry || !itemId(entry.Id) || String(entry.Id).includes(',') || entryId === undefined || seen.has(entryId))
                     throw new Error('remote_queue_unavailable');
                 seen.add(entryId);
                 if (entry.Type && typeof entry.Name === 'string')
@@ -232,7 +227,7 @@ export function createRemote(options) {
                 return request(host, 'GET', userPath('/Items'), { Ids: ids.join(','), Fields: 'MediaSources', Limit: 50 })
                     .then(result => {
                         for (const row of rows(result)) {
-                            if (ids.indexOf(String(row.Id)) >= 0)
+                            if (row && ids.indexOf(String(row.Id)) >= 0)
                                 metadata.set(String(row.Id), row);
                         }
                         return batch();

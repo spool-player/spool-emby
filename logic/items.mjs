@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Emby JSON to Spool's normalized shapes (see sdk/provider.d.ts).
+import { array, id, itemId, object, records, text } from './dto.mjs';
 
 export const fields = 'SortName,Overview,ProductionYear,PremiereDate,EndDate,Status,DateCreated,DateLastContentAdded,'
     + 'ImageTags,BackdropImageTags,ParentBackdropImageTags,ParentThumbImageTag,SeriesPrimaryImageTag,UserData,'
@@ -18,55 +19,59 @@ export const collectionTypes = {
 export function ticks(value) {
     if (value === undefined || value === null)
         return undefined;
-    if (typeof value === 'string' && /^\d+$/.test(value))
-        return value;
+    if (typeof value === 'string' && /^\d+$/.test(value)) {
+        const decimal = value.replace(/^0+(?=\d)/, '');
+        return decimal.length < 19 || (decimal.length === 19 && decimal <= '9223372036854775807') ? decimal : undefined;
+    }
     return Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
 }
 
-function id(value) {
-    if (typeof value === 'number' && Number.isSafeInteger(value))
-        return String(value);
-    return typeof value === 'string' && value ? value : undefined;
-}
+export const mediaSources = value => records(value).filter(source => id(source.Id) !== undefined);
+const typedStreams = value => records(value).filter(s => ['Video', 'Audio', 'Subtitle'].includes(s.Type));
+export const videoStreams = value => typedStreams(value).filter(s => s.Type === 'Video');
+export const tracks = value => typedStreams(value).filter(s => Number.isSafeInteger(s.Index) && s.Index >= 0);
+export const container = value => text(value).split(',')[0];
+export const rows = value => Array.isArray(value) ? value : array(value && value.Items);
+const metric = value => typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : 0;
 
 // Emby names HDR formats differently from the rest of Spool's providers.
-const rangeTypes = { DolbyVision: 'DOVI', Hdr10: 'HDR10', Hdr10Plus: 'HDR10Plus', HyperLogGamma: 'HLG' };
+const rangeTypes = new Map([['DolbyVision', 'DOVI'], ['Hdr10', 'HDR10'], ['Hdr10Plus', 'HDR10Plus'], ['HyperLogGamma', 'HLG']]);
 
 export function stream(raw) {
     return {
-        index: raw.Index, type: raw.Type, codec: raw.Codec || '', profile: raw.Profile || '',
-        language: raw.Language || '', title: raw.DisplayTitle || raw.Title || '',
-        width: raw.Width || 0, height: raw.Height || 0, frameRate: raw.RealFrameRate || raw.AverageFrameRate || 0,
-        bitrate: raw.BitRate || 0, bitDepth: raw.BitDepth || 0, channels: raw.Channels || 0,
-        sampleRate: raw.SampleRate || 0, range: raw.VideoRange || '',
-        rangeType: rangeTypes[raw.ExtendedVideoType] || raw.VideoRange || '',
-        default: Boolean(raw.IsDefault), forced: Boolean(raw.IsForced), external: Boolean(raw.IsExternal),
-        interlaced: Boolean(raw.IsInterlaced)
+        index: raw.Index, type: raw.Type, codec: text(raw.Codec), profile: text(raw.Profile),
+        language: text(raw.Language), title: text(raw.DisplayTitle) || text(raw.Title),
+        width: metric(raw.Width), height: metric(raw.Height), frameRate: metric(raw.RealFrameRate) || metric(raw.AverageFrameRate),
+        bitrate: metric(raw.BitRate), bitDepth: metric(raw.BitDepth), channels: metric(raw.Channels),
+        sampleRate: metric(raw.SampleRate), range: text(raw.VideoRange),
+        rangeType: rangeTypes.get(raw.ExtendedVideoType) || text(raw.VideoRange),
+        default: raw.IsDefault === true, forced: raw.IsForced === true, external: raw.IsExternal === true,
+        interlaced: raw.IsInterlaced === true
     };
 }
 
 // Only the file name leaves the server: full paths reveal its layout.
 function variant(raw) {
     return {
-        id: String(raw.Id), label: raw.Name || '', container: (raw.Container || '').split(',')[0],
-        filename: (raw.Path || '').split(/[\\/]/).pop(), sizeBytes: ticks(raw.Size),
-        bitrate: raw.Bitrate || 0, runtimeTicks: ticks(raw.RunTimeTicks),
-        streams: (raw.MediaStreams || []).map(stream)
+        id: id(raw.Id), label: text(raw.Name), container: container(raw.Container),
+        filename: /^[a-z][a-z\d+.-]*:\/\//i.test(text(raw.Path)) ? '' : text(raw.Path).split(/[\\/]/).pop(),
+        sizeBytes: ticks(raw.Size), bitrate: metric(raw.Bitrate), runtimeTicks: ticks(raw.RunTimeTicks),
+        streams: tracks(raw.MediaStreams).map(stream)
     };
 }
 
 export function item(raw, features = {}) {
-    const itemId = id(raw.Id);
-    if (!itemId)
+    const key = itemId(raw && raw.Id);
+    if (!key)
         throw new Error('missing_id');
     const user = raw.UserData || {};
     const images = raw.ImageTags || {};
     const result = {
-        id: itemId, title: raw.Name || '', sortName: raw.SortName || '', type: raw.Type || 'Folder',
+        id: key, title: text(raw.Name), sortName: text(raw.SortName), type: text(raw.Type) || 'Folder',
         entryId: id(raw.PlaylistItemId),
         overview: raw.Overview || '', year: raw.ProductionYear || 0,
         runtimeTicks: ticks(raw.RunTimeTicks), resumeTicks: ticks(user.PlaybackPositionTicks),
-        favorite: Boolean(user.IsFavorite), played: Boolean(user.Played), playCount: user.PlayCount || 0,
+        favorite: user.IsFavorite === true, played: user.Played === true, playCount: metric(user.PlayCount),
         datePlayed: user.LastPlayedDate || '', dateCreated: raw.DateCreated || '',
         dateUpdated: raw.DateLastContentAdded || '', premiereDate: raw.PremiereDate || '', endDate: raw.EndDate || '',
         status: raw.Status || '', childCount: raw.ChildCount || raw.RecursiveItemCount || 0,
@@ -77,50 +82,56 @@ export function item(raw, features = {}) {
         episode: Number.isInteger(raw.IndexNumber) ? raw.IndexNumber : undefined,
         album: raw.Album || '', albumId: id(raw.AlbumId), albumArtist: raw.AlbumArtist || '',
         posterTag: images.Primary || '', logoTag: images.Logo || '', bannerTag: images.Banner || '',
-        thumbTag: images.Thumb || (features.artworkOwners && id(raw.ParentThumbItemId) ? raw.ParentThumbImageTag : '') || '',
-        thumbItemId: images.Thumb || !features.artworkOwners ? undefined : id(raw.ParentThumbItemId),
-        backdropTag: (raw.BackdropImageTags || [])[0]
-            || (features.artworkOwners && id(raw.ParentBackdropItemId) ? (raw.ParentBackdropImageTags || [])[0] : '') || '',
-        backdropItemId: (raw.BackdropImageTags || [])[0] || !features.artworkOwners ? undefined : id(raw.ParentBackdropItemId),
+        thumbTag: text(images.Thumb) || (features.artworkOwners && itemId(raw.ParentThumbItemId) ? text(raw.ParentThumbImageTag) : ''),
+        thumbItemId: text(images.Thumb) || !features.artworkOwners ? undefined : itemId(raw.ParentThumbItemId),
+        backdropTag: text(array(raw.BackdropImageTags)[0])
+            || (features.artworkOwners && itemId(raw.ParentBackdropItemId) ? text(array(raw.ParentBackdropImageTags)[0]) : ''),
+        backdropItemId: text(array(raw.BackdropImageTags)[0]) || !features.artworkOwners ? undefined : itemId(raw.ParentBackdropItemId),
         seriesPosterTag: raw.SeriesPrimaryImageTag || '', albumPosterTag: raw.AlbumPrimaryImageTag || '',
-        genres: raw.Genres || [], tags: raw.Tags || [], studios: (raw.Studios || []).map(s => s.Name),
+        genres: array(raw.Genres).filter(text), tags: array(raw.Tags).filter(text), studios: records(raw.Studios).map(s => text(s.Name)).filter(Boolean),
         officialRating: raw.OfficialRating || '', communityRating: raw.CommunityRating || 0,
-        criticRating: raw.CriticRating || 0, externalIds: raw.ProviderIds || {}
+        criticRating: raw.CriticRating || 0, externalIds: object(raw.ProviderIds) ? raw.ProviderIds : {}
     };
     if (raw.People)
-        result.people = raw.People.filter(p => id(p.Id)).map(p => ({
-            id: id(p.Id), name: p.Name || '', type: p.Type || '', role: p.Role || '', imageTag: p.PrimaryImageTag || ''
+        result.people = records(raw.People).filter(p => itemId(p.Id)).map(p => ({
+            id: itemId(p.Id), name: text(p.Name), type: text(p.Type), role: text(p.Role), imageTag: text(p.PrimaryImageTag)
         }));
     if (raw.MediaSources)
-        result.variants = raw.MediaSources.map(variant);
+        result.variants = mediaSources(raw.MediaSources).map(variant);
     if (raw.ExternalUrls)
-        result.links = raw.ExternalUrls.map(link => ({ name: link.Name || '', url: link.Url || '' }));
+        result.links = records(raw.ExternalUrls).filter(link => /^https?:\/\/[^/@?#\s\\]+(?:[/?#]|$)/i.test(text(link.Url)))
+            .map(link => ({ name: text(link.Name), url: link.Url }));
     return result;
 }
 
 export function page(result, start, limit, features = {}) {
-    const rows = Array.isArray(result) ? result : result.Items || [];
-    const total = Number.isSafeInteger(result.TotalRecordCount) ? result.TotalRecordCount : null;
-    const exhausted = rows.length === 0 || (total !== null ? start + rows.length >= total : rows.length < limit);
-    return { items: rows.filter(row => id(row.Id)).map(row => item(row, features)), total: total,
-        exhausted: exhausted, cursor: exhausted ? null : String(start + rows.length) };
+    const raw = rows(result);
+    const next = start + raw.length;
+    const count = result && result.TotalRecordCount;
+    // Emby can omit totals, or report zero even when rows exist (especially
+    // when EnableTotalRecordCount=false). Don't truncate a full sequential page.
+    const total = Number.isSafeInteger(count) && count >= 0 && (!raw.length || count >= next) ? count : null;
+    const exhausted = raw.length === 0 || !Number.isSafeInteger(next) || (total !== null ? next >= total : raw.length < limit);
+    return { items: raw.filter(row => itemId(row && row.Id)).map(row => item(row, features)), total: total,
+        exhausted: exhausted, cursor: exhausted ? null : String(next) };
 }
 
 // Emby marks intros and credits as chapters rather than as segments.
 export function segments(raw) {
-    const chapters = (raw && raw.Chapters) || [];
+    const chapters = records(raw && raw.Chapters);
     const at = type => {
-        const chapter = chapters.find(c => c.MarkerType === type);
+        const chapter = chapters.find(c => c.MarkerType === type && ticks(c.StartPositionTicks) !== undefined);
         return chapter ? ticks(chapter.StartPositionTicks) : undefined;
     };
     const result = [];
     const introStart = at('IntroStart');
     const introEnd = at('IntroEnd');
-    if (introStart !== undefined && introEnd !== undefined && Number(introEnd) > Number(introStart))
+    const after = (a, b) => a.length > b.length || (a.length === b.length && a > b);
+    const runtime = ticks(raw && raw.RunTimeTicks);
+    if (introStart !== undefined && introEnd !== undefined && after(introEnd, introStart) && (!runtime || !after(introEnd, runtime)))
         result.push({ type: 'Intro', startTicks: introStart, endTicks: introEnd });
     const credits = at('CreditsStart');
-    const runtime = ticks(raw && raw.RunTimeTicks);
-    if (credits !== undefined && runtime !== undefined && Number(runtime) > Number(credits))
+    if (credits !== undefined && runtime !== undefined && after(runtime, credits))
         result.push({ type: 'Outro', startTicks: credits, endTicks: runtime });
     return result;
 }
@@ -128,14 +139,14 @@ export function segments(raw) {
 // Emby's documented BIF endpoints are item-scoped, with no media-source selector.
 // An alternate version cannot borrow the requested item's index.
 export function trickplay(raw, variantId, thumbnails, server, headers) {
-    const sources = raw && raw.MediaSources || [];
-    const itemId = id(raw && raw.Id);
+    const sources = array(raw && raw.MediaSources);
+    const key = itemId(raw && raw.Id);
     const selected = id(variantId);
-    const belongs = itemId && selected && (selected === itemId
-        || sources.length === 1 && id(sources[0].Id) === selected);
+    const belongs = key && selected && (selected === key
+        || sources.length === 1 && id(sources[0] && sources[0].Id) === selected);
     if (!belongs || !thumbnails
-        || !Array.isArray(thumbnails.Thumbnails) || !thumbnails.Thumbnails.length)
+        || !records(thumbnails.Thumbnails).some(tile => ticks(tile.PositionTicks) !== undefined))
         return undefined;
-    return { format: 'bif', url: server + '/emby/Videos/' + encodeURIComponent(itemId) + '/index.bif?Width=320',
+    return { format: 'bif', url: server + '/emby/Videos/' + encodeURIComponent(key) + '/index.bif?Width=320',
         headers: headers };
 }

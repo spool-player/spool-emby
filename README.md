@@ -282,10 +282,10 @@ python3 sdk/spool-provider.py build . --output "dist/spool.emby-$VERSION.szo"
 python3 sdk/spool-provider.py validate "dist/spool.emby-$VERSION.szo"
 ```
 
-Future packages use `.szo` (Spool Zstandard Object): the same format-3 zstd USTAR
-bytes, selected with the pinned SDK's existing `--output` option. SDK revision
-`6185eaa895f2df9b9fcb56c39a1eae35447595b5` and its locked files are unchanged.
-Published package names, release/feed URLs and SHA pins remain immutable.
+Packages use `.szo` (Spool Zstandard Object): format-3 zstd USTAR bytes, selected
+with the pinned SDK's `--output` option. The upstream revision and file hashes
+are recorded in `sdk.lock.json`. Published package names, release/feed URLs and
+SHA pins remain immutable.
 
 To try a checkout in Spool without releasing it, configure Spool with
 `-DSPOOL_PROVIDER_OVERRIDES=spool.emby=/path/to/spool-emby`.
@@ -294,7 +294,11 @@ Requires Python 3, CMake, Ninja, Qt 6 Core/Qml development packages and `zstd`.
 The contract uses synthetic server responses to cover account isolation, catalogue paging,
 selected editions, quality precedence/boundaries, remux safety, audio routing and session cleanup.
 Catalogue pagination terminates on empty backend pages even with a stale positive total;
-nonempty pages advance by the raw row count before invalid IDs are filtered.
+nonempty pages advance by the raw row count before invalid IDs are filtered. Sparse pages and
+inconsistent totals fall back to sequential paging. Playback uses the selected edition's tracks,
+chapter markers and source metadata; separate text subtitles use same-origin URLs, with
+authentication in request headers. `node --test tests/unit.test.mjs` runs the hardening cases
+individually; the Qt contract also runs those cases in both engine modes.
 It does not replace a smoke run against an authorized Emby server or an offscreen Spool check of the QML screens.
 
 The optional `node tests/transfer.mjs` smoke requires Node.js and FFmpeg/ffprobe.

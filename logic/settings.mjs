@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 // Optional user preferences and application-owned DisplayPreferences documents.
+import { itemId, object } from './dto.mjs';
 const maxBytes = 65536;
 const dataField = 'spool.data.v1';
 const preferenceFields = {
@@ -8,7 +9,6 @@ const preferenceFields = {
 };
 const subtitleModes = ['Default', 'Smart', 'OnlyForced', 'Always', 'None'];
 const owns = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
-const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
 function boundedText(text) {
     let bytes = 0;
@@ -135,7 +135,7 @@ export function createSettings({ request, userPath, capabilities, userId, emby =
     }
     function currentUser(host) {
         return featureRequest('preferences', host, 'GET', userPath('')).then(user => {
-            if (!object(user) || !object(user.Configuration)
+            if (!object(user) || (user.Id !== undefined && itemId(user.Id) !== userId) || !object(user.Configuration)
                 || (owns(user, 'Policy') && !object(user.Policy)))
                 throw new Error('invalid_preferences');
             return user;

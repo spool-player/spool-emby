@@ -23,8 +23,8 @@ FocusScope {
     readonly property bool dirty: Object.keys(edits).length > 0
     readonly property bool validEdits: Object.keys(edits).every(field => {
         const value = edits[field]
-        return writable.indexOf(field) >= 0 && (field !== "audioLanguage" && field !== "subtitleLanguage"
-                                                || value === "" || /^[a-z]{3}$/.test(value))
+        const language = field === "audioLanguage" || field === "subtitleLanguage"
+        return writable.indexOf(field) >= 0 && (!language || value === "" || /^[a-z]{3}$/.test(value))
     })
     readonly property real keyboardInset: {
         if (!Qt.inputMethod.visible)
@@ -40,8 +40,7 @@ FocusScope {
         return Object.prototype.hasOwnProperty.call(edits, field) ? edits[field] : values[field]
     }
     function canEdit(field) {
-        return loaded && !busy && writable.indexOf(field) >= 0
-                && Object.prototype.hasOwnProperty.call(values, field)
+        return loaded && !busy && writable.indexOf(field) >= 0 && Object.prototype.hasOwnProperty.call(values, field)
     }
     function edit(field, value) {
         if (!canEdit(field))
@@ -75,7 +74,7 @@ FocusScope {
         if (!afterSave)
             status = ""
         provider.request("preferencesRead").then(result => {
-            if (stamp !== generation || provider.closed)
+            if (stamp !== generation || !provider || provider.closed)
                 return
             values = result.values || {}
             writable = result.writable || []
@@ -87,18 +86,20 @@ FocusScope {
             edits = next
             loaded = true
             busy = false
-            status = afterSave ? "Saved to this user's server preferences." : dirty ? "Reloaded. Your unsaved edits are retained." : ""
+            status = afterSave ? "Saved to this user's server preferences." : dirty
+                                 ? "Reloaded. Your unsaved edits are retained." : ""
             Qt.callLater(() => InputKeys.focus(canEdit("audioLanguage") ? audioLanguage : reloadButton))
         }, reason => {
-            if (stamp !== generation || provider.closed)
+            if (stamp !== generation || !provider || provider.closed)
                 return
             busy = false
-            problem = afterSave ? "Saved, but couldn't refresh the server values. Reload to check them." : message(reason)
+            problem = afterSave ? "Saved, but couldn't refresh the server values. Reload to check them." : message(
+                                      reason)
             Qt.callLater(() => InputKeys.focus(reloadButton))
         })
     }
     function save() {
-        if (busy || !dirty || !validEdits || provider.closed)
+        if (busy || !dirty || !validEdits || !provider || provider.closed)
             return
         const submitted = Object.assign({}, edits)
         const stamp = ++generation
@@ -107,25 +108,27 @@ FocusScope {
         status = "Saving…"
         Qt.inputMethod.hide()
         InputKeys.focus(cancelButton)
-        provider.request("preferencesWrite", { values: submitted }).then(() => {
-            if (stamp !== generation || provider.closed)
-                return
-            values = Object.assign({}, values, submitted)
-            edits = ({})
-            busy = false
-            status = "Saved to this user's server preferences."
-            reload(true)
-        }, reason => {
-            if (stamp !== generation || provider.closed)
-                return
-            busy = false
-            status = ""
-            problem = message(reason)
-            const code = String(reason && (reason.code || reason.message) || reason)
-            if (code === "permission_denied" || code === "preference_read_only")
-                writable = []
-            Qt.callLater(() => InputKeys.focus(reloadButton))
-        })
+        provider.request("preferencesWrite", {
+                             values: submitted
+                         }).then(() => {
+                             if (stamp !== generation || !provider || provider.closed)
+                                 return
+                             values = Object.assign({}, values, submitted)
+                             edits = ({})
+                             busy = false
+                             status = "Saved to this user's server preferences."
+                             reload(true)
+                         }, reason => {
+                             if (stamp !== generation || !provider || provider.closed)
+                                 return
+                             busy = false
+                             status = ""
+                             problem = message(reason)
+                             const code = String(reason && (reason.code || reason.message) || reason)
+                             if (code === "permission_denied" || code === "preference_read_only")
+                                 writable = []
+                             Qt.callLater(() => InputKeys.focus(reloadButton))
+                         })
     }
     function closeChoice() {
         const anchor = choiceAnchor
@@ -140,8 +143,8 @@ FocusScope {
         choiceField = field
     }
     function controls() {
-        return [audioLanguage, audioMode, subtitleLanguage, subtitleMode, saveButton, discardButton,
-                reloadButton, cancelButton].filter(item => item.visible && item.enabled)
+        return [audioLanguage, audioMode, subtitleLanguage, subtitleMode, saveButton, discardButton, reloadButton,
+                cancelButton].filter(item => item.visible && item.enabled)
     }
     function revealFocus() {
         const focused = root.Window.window ? root.Window.window.activeFocusItem : null
@@ -171,8 +174,8 @@ FocusScope {
             return true
         const items = controls()
         const index = items.findIndex(item => item.activeFocus || item.editing === true)
-        const next = index < 0 ? 0 : Math.max(0, Math.min(items.length - 1,
-            index + (key === Qt.Key_Up || key === Qt.Key_Left ? -1 : 1)))
+        const next = index < 0 ? 0 : Math.max(0, Math.min(items.length - 1, index + (key === Qt.Key_Up || key
+                                                                                     === Qt.Key_Left ? -1 : 1)))
         if (items[next])
             InputKeys.focus(items[next])
         return true
@@ -193,9 +196,10 @@ FocusScope {
         }
         if (audioLanguage.releaseTextInput() || subtitleLanguage.releaseTextInput())
             return true
-        Qt.inputMethod.hide()
+        Qt.inputMethod.hide();
         ++generation
-        provider.close()
+        if (provider && !provider.closed)
+            provider.close()
         return true
     }
     Component.onCompleted: {
@@ -205,12 +209,18 @@ FocusScope {
     Component.onDestruction: ++generation
     Connections {
         target: root.Window.window
-        function onActiveFocusItemChanged() { Qt.callLater(root.revealFocus) }
+        function onActiveFocusItemChanged() {
+            Qt.callLater(root.revealFocus)
+        }
     }
     Connections {
         target: Qt.inputMethod
-        function onVisibleChanged() { Qt.callLater(root.revealFocus) }
-        function onKeyboardRectangleChanged() { Qt.callLater(root.revealFocus) }
+        function onVisibleChanged() {
+            Qt.callLater(root.revealFocus)
+        }
+        function onKeyboardRectangleChanged() {
+            Qt.callLater(root.revealFocus)
+        }
     }
 
     Flickable {
@@ -237,9 +247,10 @@ FocusScope {
             }
             SecondaryText {
                 Layout.fillWidth: true
-                text: "Signed-in user: " + (root.account ? root.account.label : "this account")
-                      + (root.account && root.account.detail ? " · " + root.account.detail : "")
-                      + ". These preferences belong to this user on this server and affect other Emby clients."
+                text: "Signed-in user: " + (root.account ? root.account.label : "this account") + (root.account
+                                                                                                   && root.account.detail
+                                                                                                   ? " · " + root.account.detail :
+                                                                                                     "") + ". These preferences belong to this user on this server and affect other Emby clients."
                 wrapMode: Text.WordWrap
             }
             SecondaryText {
@@ -269,7 +280,8 @@ FocusScope {
                 Layout.fillWidth: true
                 enabled: root.canEdit("audioMode")
                 title: "Audio mode"
-                description: enabled ? "Default uses the default track; Smart prefers the chosen language." : "Read-only or unsupported by this server."
+                description: enabled ? "Default uses the default track; Smart prefers the chosen language." :
+                                       "Read-only or unsupported by this server."
                 options: root.current("audioMode") === undefined ? ["Unavailable"] : root.audioModes
                 currentIndex: Math.max(0, options.indexOf(root.current("audioMode")))
                 onOpened: root.openChoice("audioMode", audioMode)
@@ -280,7 +292,8 @@ FocusScope {
                 enabled: root.canEdit("subtitleLanguage")
                 label: "Preferred subtitle language" + (enabled ? "" : " (read-only)")
                 text: String(root.current("subtitleLanguage") || "")
-                placeholderText: root.values.subtitleLanguage === undefined ? "Unavailable from server" : "No preference"
+                placeholderText: root.values.subtitleLanguage === undefined ? "Unavailable from server" :
+                                                                              "No preference"
                 inputMethodHints: Qt.ImhLatinOnly | Qt.ImhNoAutoUppercase | Qt.ImhNoPredictiveText
                 onTextEdited: text => root.edit("subtitleLanguage", text)
                 onAccepted: InputKeys.focus(subtitleMode.enabled ? subtitleMode : reloadButton)
@@ -290,7 +303,8 @@ FocusScope {
                 Layout.fillWidth: true
                 enabled: root.canEdit("subtitleMode")
                 title: "Subtitle mode"
-                description: enabled ? "Default, Smart, forced only, always, or no subtitles." : "Read-only or unsupported by this server."
+                description: enabled ? "Default, Smart, forced only, always, or no subtitles." :
+                                       "Read-only or unsupported by this server."
                 options: root.current("subtitleMode") === undefined ? ["Unavailable"] : root.subtitleModes
                 currentIndex: Math.max(0, options.indexOf(root.current("subtitleMode")))
                 onOpened: root.openChoice("subtitleMode", subtitleMode)
@@ -349,9 +363,10 @@ FocusScope {
                 text: root.dirty || root.busy ? "Cancel / close" : "Close"
                 kind: "flat"
                 onClicked: {
-                    Qt.inputMethod.hide()
+                    Qt.inputMethod.hide();
                     ++root.generation
-                    root.provider.close()
+                    if (root.provider && !root.provider.closed)
+                        root.provider.close()
                 }
             }
         }
@@ -372,8 +387,9 @@ FocusScope {
             }
             onDismissed: root.closeChoice()
             onSpaceBelowRequired: pixels => {
-                viewport.contentY = Math.min(Math.max(0, viewport.contentHeight - viewport.height),
-                                             Math.max(0, viewport.contentY + pixels))
+                viewport.contentY = Math.min(Math.max(0, viewport.contentHeight - viewport.height), Math.max(0,
+                                                                                                             viewport.contentY
+                                                                                                             + pixels))
                 Qt.callLater(choiceLoader.item.completePresentation)
             }
         }

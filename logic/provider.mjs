@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Emby for Spool: one source per signed-in user.
 
-import { collectionTypes, detailFields, fields, item as mapItem, page as mapPage, segments, stream, trickplay } from './items.mjs';
+import { collectionTypes, container, detailFields, fields, item as mapItem, mediaSources, page as mapPage, rows,
+    segments, stream, ticks, tracks, trickplay, videoStreams } from './items.mjs';
 import { canCopySource, deviceProfile, maxBitrate } from './profile.mjs';
 import { connect, remoteCommands } from './events.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
@@ -10,6 +11,8 @@ import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createConnect } from './connect.mjs';
 import { createDownloads } from './downloads.mjs';
+import { array, http, id, itemId, object, records, text } from './dto.mjs';
+import { mediaUrl, validPath } from './urls.mjs';
 
 // sdk BrowseFilters keys this server takes as they are (its query names are
 // case-insensitive); lists of names are joined with |, the rest with commas.
@@ -18,8 +21,32 @@ const browseFilters = ['filters', 'genres', 'officialRatings', 'tags', 'years', 
     'hasThemeSong', 'hasThemeVideo', 'isMissing', 'isUnaired'];
 const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
 
+// PlaybackInfo is the authority for the selected edition, not catalogue details.
+function playbackMetadata(media, direct) {
+    const integer = (value, max) => typeof value === 'number' && Number.isInteger(value)
+        && value > 0 && value <= max ? value : undefined;
+    const positive = value => {
+        const decimal = ticks(value);
+        return decimal && decimal !== '0' ? typeof value === 'number' ? value : decimal : undefined;
+    };
+    const video = videoStreams(media.MediaStreams)[0] || {};
+    const bitrate = integer(media.Bitrate, 1e12);
+    const width = integer(video.Width, 2147483647);
+    const height = integer(video.Height, 2147483647);
+    const sizeBytes = positive(media.Size);
+    const runtimeTicks = positive(media.RunTimeTicks);
+    const source = bitrate !== undefined || width !== undefined || height !== undefined
+        || sizeBytes !== undefined || runtimeTicks !== undefined
+        ? { bitrate: bitrate === undefined ? 0 : bitrate, width: width === undefined ? 0 : width,
+            height: height === undefined ? 0 : height, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    // Negotiated URLs and quality ceilings do not describe actual output bytes.
+    const delivery = direct && (bitrate !== undefined || sizeBytes !== undefined || runtimeTicks !== undefined)
+        ? { bitrate: bitrate, sizeBytes: sizeBytes, runtimeTicks: runtimeTicks } : undefined;
+    return { source: source, delivery: delivery };
+}
+
 function quoted(value) {
-    return String(value || '').replace(/["\\\r\n]/g, '');
+    return String(value || '').replace(/["\\\u0000-\u001f\u007f]/g, '');
 }
 
 function query(values) {
@@ -28,7 +55,7 @@ function query(values) {
 }
 
 function segment(value) {
-    if (typeof value !== 'string' || !value)
+    if (typeof value !== 'string' || !itemId(value))
         throw new Error('missing_id');
     return encodeURIComponent(value);
 }
@@ -41,25 +68,32 @@ function start(args) {
         return args.offset;
     }
     const cursor = args.cursor ? String(args.cursor) : '0';
-    if (!/^\d+$/.test(cursor))
+    if (!/^\d+$/.test(cursor) || !Number.isSafeInteger(Number(cursor)))
         throw new Error('invalid_cursor');
     return Number(cursor);
 }
 
 function serverParts(input) {
-    const text = String(input || '').trim().replace(/\/+$/, '').replace(/\/emby$/i, '');
-    const explicit = /^[a-z][a-z0-9+.-]*:\/\//i.test(text);
-    const parts = /^(https?):\/\/(\[[0-9a-f:]+\]|[^/:?#@\s\\]+)(:\d+)?(\/[^?#\\\s]*)?$/i
-        .exec(explicit ? text : 'https://' + text);
-    if (!parts || (parts[3] && (Number(parts[3].slice(1)) < 1 || Number(parts[3].slice(1)) > 65535)))
+    const address = text(input).trim().replace(/\/+$/, '').replace(/\/emby$/i, '');
+    const explicit = /^[a-z][a-z0-9+.-]*:\/\//i.test(address);
+    const parts = /^(https?):\/\/(\[[0-9a-f:]+\]|[a-z0-9_][a-z0-9_.-]*)(:\d+)?(\/[^?#\\\s]*)?$/i
+        .exec(explicit ? address : 'https://' + address);
+    if (!parts || (parts[3] && (Number(parts[3].slice(1)) < 1 || Number(parts[3].slice(1)) > 65535))
+        || !validPath(parts[4] || '') || (parts[2][0] === '[' && !literalAddress(parts[2]))
+        || (/^[\d.]+$/.test(parts[2]) && !literalAddress(parts[2])))
         throw new Error('invalid_server');
-    return { explicit: explicit, scheme: parts[1].toLowerCase(), host: parts[2], port: parts[3] || '',
+    return { explicit: explicit, scheme: parts[1].toLowerCase(), host: parts[2], port: parts[3] ? ':' + Number(parts[3].slice(1)) : '',
         path: parts[4] || '' };
 }
 
 function literalAddress(host) {
-    return /^\[[0-9a-f]*:[0-9a-f:]*\]$/i.test(host)
-        || (/^\d+\.\d+\.\d+\.\d+$/.test(host) && host.split('.').every(part => Number(part) <= 255));
+    if (/^\[[0-9a-f:]+\]$/i.test(host)) {
+        const halves = host.slice(1, -1).split('::');
+        const groups = halves.reduce((all, half) => half ? all.concat(half.split(':')) : all, []);
+        return groups.every(group => /^[0-9a-f]{1,4}$/i.test(group))
+            && (halves.length === 2 ? groups.length < 8 : halves.length === 1 && groups.length === 8);
+    }
+    return /^(?:\d+\.){3}\d+$/.test(host) && host.split('.').every(part => /^(0|[1-9]\d{0,2})$/.test(part) && Number(part) <= 255);
 }
 
 function serverCandidates(input) {
@@ -119,19 +153,8 @@ export function createSource(configuration, sourceHost) {
     const remote = createRemote({ request, item, userPath, userId, device, capabilities, server, emby: true,
         trickplay, previewHeaders: () => ({ 'X-Emby-Token': token }), emit: sourceHost.emit });
     const connectLogin = createConnect(device, normalizeServer, headers, info);
-    const downloads = createDownloads({ request, userPath, segment, query, streamUrl, server, token, device });
-
-    function streamUrl(value) {
-        const path = String(value || '');
-        if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
-            if (!/^https?:\/\//i.test(path) || path.indexOf(server + '/') !== 0 || /[\\\r\n]/.test(path))
-                throw new Error('cross_origin_stream');
-            return path;
-        }
-        if (/^[\\/]{2}|\\|[\r\n]/.test(path))
-            throw new Error('cross_origin_stream');
-        return server + '/emby/' + path.replace(/^\/+/, '').replace(/^emby\//i, '');
-    }
+    const streamUrl = value => mediaUrl(server, value);
+    const downloads = createDownloads({ request, userPath, segment, query, streamUrl, server, token, device, userId });
 
     function headers(withToken) {
         const result = {
@@ -148,44 +171,133 @@ export function createSource(configuration, sourceHost) {
     // before the account exists.
     function request(host, method, path, parameters, body, base) {
         const suffix = query(parameters || {});
-        return host.http((base || server) + '/emby' + path + (suffix ? '?' + suffix : ''), {
+        return http(host, (base || server) + '/emby' + path + (suffix ? '?' + suffix : ''), {
             method: method, headers: headers(!base), body: body === undefined ? '' : wireJson(body)
         }).then(response => {
+            if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599)
+                throw new Error('network_error');
             if (response.status < 200 || response.status >= 300) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
                 host.log('warn', 'Emby API request failed', { status: response.status, method: method });
                 throw new Error('http_' + response.status);
             }
-            return response.body ? JSON.parse(response.body) : {};
+            try {
+                const result = response.body ? JSON.parse(response.body) : null;
+                if (result === null)
+                    return {};
+                if (object(result) || Array.isArray(result))
+                    return result;
+            } catch (error) {} // Native and JS parse diagnostics can contain server-controlled text.
+            throw new Error('invalid_response');
         });
     }
 
-    function list(host, path, args, parameters) {
+    function list(host, path, args, parameters, positional = false) {
         const first = start(args);
-        const limit = Math.min(Math.max(args.limit || 72, 1), 100);
+        const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit : 72, 1), 100);
         const values = Object.assign({ UserId: userId, Fields: fields, EnableImageTypes: 'Primary,Backdrop,Logo,Thumb',
             ImageTypeLimit: 1, EnableUserData: true }, parameters || {}, { StartIndex: first, Limit: limit });
-        return request(host, 'GET', path, values).then(result => page(result, first, limit));
+        return request(host, 'GET', path, values).then(result => {
+            const mapped = page(result, first, limit);
+            if (positional)
+                mapped.seekable = Array.isArray(result.Items) && mapped.total !== null && mapped.items.length === rows(result).length
+                    && (mapped.items.length > 0 || first >= mapped.total);
+            return mapped;
+        });
     }
 
     function info(host, base) {
         return request(host, 'GET', '/System/Info/Public', {}, undefined, base).then(result => {
             // Jellyfin still answers under /emby; it has its own provider.
-            if (!result.Id || /jellyfin/i.test(result.ProductName || ''))
+            if (!id(result.Id) || /jellyfin/i.test(text(result.ProductName)))
                 throw new Error('not_emby');
             return result;
         });
     }
 
+    function playSource(args, playback, source, raw, local) {
+        const media = records(source.MediaStreams);
+        const videos = videoStreams(media);
+        const audio = videos.length === 0 && Boolean((raw && (raw.MediaType === 'Audio' || raw.Type === 'Audio' || raw.Type === 'AudioBook'))
+            || (media.some(s => s.Type === 'Audio') && (!raw || raw.MediaType !== 'Video')));
+        const copy = !args.forceTranscode && canCopySource(source, args, local, audio);
+        if (copy && source.SupportsDirectPlay === true) {
+            return { url: server + '/emby/' + (audio ? 'Audio/' : 'Videos/') + segment(args.itemId) + '/stream?'
+                + query({ static: true, MediaSourceId: id(source.Id), DeviceId: device.id,
+                    PlaySessionId: id(playback.PlaySessionId), LiveStreamId: id(source.LiveStreamId) }), playMethod: 'DirectPlay' };
+        }
+        const remux = copy && source.SupportsDirectStream === true && text(source.DirectStreamUrl);
+        const transcode = text(source.TranscodingUrl);
+        const urls = args.preferRemux ? [[remux, true], [transcode, false]] : [[transcode, false], [remux, true]];
+        let problem;
+        for (const [value, direct] of urls) {
+            if (!value)
+                continue;
+            try {
+                const media = streamUrl(value);
+                const copying = direct || media.parameters.some(([name, code]) => name.toLowerCase() === 'videocodec'
+                    && code.toLowerCase().split(',').some(part => part.trim() === 'copy'));
+                if (copying ? !copy : source.SupportsTranscoding === false)
+                    continue;
+                return { url: media.url, playMethod: copying ? 'DirectStream' : 'Transcode' };
+            } catch (error) { problem = error; }
+        }
+        // A SupportsDirectStream flag alone never authorizes a static fallback.
+        throw problem || new Error('selected_variant_unplayable');
+    }
+
+    function closePlayback(host, sessionId, fallback) {
+        const session = sessions.get(sessionId);
+        sessions.delete(sessionId);
+        const cleanup = [];
+        if (sessionId && (session ? session.transcoding : fallback))
+            cleanup.push(request(host, 'DELETE', '/Videos/ActiveEncodings', { DeviceId: device.id, PlaySessionId: sessionId }));
+        if (session && session.liveStreamId)
+            cleanup.push(request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: session.liveStreamId, PlaySessionId: sessionId }));
+        return Promise.all(cleanup).then(() => ({}));
+    }
+
+    function closeUnusedLive(host, playback, selected) {
+        const active = new Set(Array.from(sessions.values(), session => session.liveStreamId));
+        active.add(id(selected && selected.LiveStreamId));
+        const abandoned = new Set(records(playback.MediaSources).filter(source => source.RequiresClosing === true)
+            .map(source => id(source.LiveStreamId)).filter(key => key && !active.has(key)));
+        return Promise.all(Array.from(abandoned, key => request(host, 'POST', '/LiveStreams/Close', {
+            LiveStreamId: key, PlaySessionId: id(playback.PlaySessionId) }).then(() => {}, () => {})));
+    }
+
+    function playbackTrack(track, source, key, method) {
+        const result = stream(track);
+        if (result.type !== 'Subtitle')
+            return result;
+        if (method !== 'DirectPlay' && track.DeliveryMethod === 'Encode')
+            return undefined; // Burned-in subtitles are not a selectable track.
+        if (method !== 'DirectPlay' && track.DeliveryMethod === 'Embed')
+            result.external = false;
+        else if (track.DeliveryMethod === 'External')
+            result.external = true;
+        if (result.external) {
+            const delivery = text(track.DeliveryUrl);
+            if (delivery) {
+                try { result.url = streamUrl(delivery).url; } catch (error) {}
+            } else if (track.IsTextSubtitleStream === true && track.SupportsExternalStream !== false && itemId(source.Id)) {
+                // Emby exposes text streams separately even when PlaybackInfo omits DeliveryUrl.
+                result.url = server + '/emby/Videos/' + key + '/' + segment(id(source.Id))
+                    + '/Subtitles/' + track.Index + '/Stream.srt';
+            }
+        }
+        return result;
+    }
+
     // Live updates and remote commands arrive here.
     let disconnect = null;
     if (server && token && sourceHost.socket) {
-        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ api_key: token, deviceId: device.id });
+        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ deviceId: device.id });
         disconnect = connect(sourceHost, socketUrl, headers(true), catalogue.invalidate,
             capabilities['remoteTargets'] === true);
         // Tell the server what this client can be asked to do.
-        sourceHost.http(server + '/emby/Sessions/Capabilities/Full', {
+        http(sourceHost, server + '/emby/Sessions/Capabilities/Full', {
             method: 'POST', headers: headers(true),
             body: JSON.stringify({ PlayableMediaTypes: ['Video', 'Audio'], SupportedCommands: remoteCommands,
                 SupportsMediaControl: true, SupportsPersistentIdentifier: true })
@@ -214,16 +326,17 @@ export function createSource(configuration, sourceHost) {
         connectExchange: connectLogin.connectExchange,
         discover: (args, host) => host.discover({ port: 7359, message: 'who is EmbyServer?', timeout: 1500 })
             .then(replies => {
-                const servers = {};
-                for (const reply of replies) {
+                const servers = new Map();
+                for (const reply of records(replies)) {
                     try {
                         const found = JSON.parse(reply.text);
-                        if (found.Id && found.Address)
-                            servers[found.Id] = { id: found.Id, name: found.Name || found.Address,
-                                address: discoveredAddress(found.Address, reply.address) };
+                        const key = id(found && found.Id);
+                        if (key && found.Address)
+                            servers.set(key, { id: key, name: text(found.Name) || found.Address,
+                                address: discoveredAddress(found.Address, reply.address) });
                     } catch (error) {}
                 }
-                return { servers: Object.values(servers) };
+                return { servers: Array.from(servers.values()) };
             }),
         discoverMore: (args, host) => {
             if (capabilities['lanProbe'] !== true || typeof host.probeLocalHttp !== 'function')
@@ -235,7 +348,7 @@ export function createSource(configuration, sourceHost) {
                 if (options.cursor === undefined)
                     lanSeen = new Set();
                 const servers = [];
-                for (const response of result.responses) {
+                for (const response of records(result && result.responses)) {
                     if (response.status !== 200)
                         continue;
                     try {
@@ -259,32 +372,33 @@ export function createSource(configuration, sourceHost) {
             const base = normalizeServer(args.server);
             return info(host, base).then(found => request(host, 'GET', '/Users/Public', {}, undefined, base)
                 .then(users => ({
-                    server: base, id: found.Id, name: found.ServerName || '', version: found.Version || '',
-                    users: (Array.isArray(users) ? users : []).map(u => ({ id: u.Id, name: u.Name,
+                    server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version),
+                    users: records(users).filter(u => itemId(u.Id)).map(u => ({ id: itemId(u.Id), name: text(u.Name),
                         hasPassword: u.HasPassword !== false }))
-                }), () => ({ server: base, id: found.Id, name: found.ServerName || '', users: [] })));
+                }), () => ({ server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version), users: [] })));
         },
         authenticate: (args, host) => {
             const base = normalizeServer(args.server);
             return request(host, 'POST', '/Users/AuthenticateByName', {},
                 { Username: args.username, Pw: args.password || '' }, base).then(result => {
-                if (!result.AccessToken || !result.User || !result.User.Id)
+                const accountUser = itemId(result.User && result.User.Id);
+                if (!accountUser || !text(result.AccessToken) || /[\u0000-\u001f\u007f]/.test(result.AccessToken))
                     throw new Error('invalid_credentials');
                 return info(host, base).then(found => {
-                    const serverId = result.ServerId || found.Id;
+                    const serverId = id(result.ServerId) || id(found.Id);
                     return {
-                        account: result.User.Id + '@' + serverId, group: serverId, label: result.User.Name || '',
-                        detail: found.ServerName || base.replace(/^https?:\/\//, ''),
-                        configuration: { server: base, userId: result.User.Id, token: result.AccessToken,
-                            userName: result.User.Name || '', serverId: serverId, serverName: found.ServerName || '' }
+                        account: accountUser + '@' + serverId, group: serverId, label: text(result.User.Name),
+                        detail: text(found.ServerName) || base.replace(/^https?:\/\//, ''),
+                        configuration: { server: base, userId: accountUser, token: result.AccessToken,
+                            userName: text(result.User.Name), serverId: serverId, serverName: text(found.ServerName) }
                     };
                 });
             });
         },
 
         libraries: (args, host) => request(host, 'GET', userPath('/Views')).then(result => ({
-            items: (result.Items || []).map(row => ({ id: String(row.Id), title: row.Name || '',
-                collectionType: row.CollectionType || '', posterTag: (row.ImageTags || {}).Primary || '' }))
+            items: records(rows(result)).filter(row => itemId(row.Id)).map(row => ({ id: itemId(row.Id), title: text(row.Name),
+                collectionType: text(row.CollectionType), posterTag: text((row.ImageTags || {}).Primary) }))
         })),
         browse: (args, host) => {
             const filters = args.filters || {};
@@ -303,9 +417,15 @@ export function createSource(configuration, sourceHost) {
             else if (filters.alphabet)
                 parameters.NameStartsWith = filters.alphabet;
             // Items are positional: Spool may fetch only the rows on screen.
-            return list(host, userPath('/Items'), args, parameters).then(p => Object.assign(p, { seekable: p.total !== null }));
+            return list(host, userPath('/Items'), args, parameters, true);
         },
-        items: (args, host) => list(host, userPath('/Items'), args, { Ids: (args.ids || []).join(',') }),
+        items: (args, host) => {
+            const ids = array(args.ids);
+            if (ids.some(key => typeof key !== 'string' || !itemId(key) || key.includes(',')))
+                throw new Error('missing_id');
+            return ids.length ? list(host, userPath('/Items'), args, { Ids: ids.join(',') })
+                : Promise.resolve({ items: [], cursor: null, total: 0, exhausted: true });
+        },
         search: catalogue.search,
         suggestions: catalogue.suggestions,
         itemActions: catalogue.itemActions,
@@ -320,7 +440,12 @@ export function createSource(configuration, sourceHost) {
         dataWrite: settings.dataWrite,
         dataDelete: settings.dataDelete,
         details: (args, host) => request(host, 'GET', userPath('/Items/' + segment(args.itemId)), { Fields: detailFields })
-            .then(raw => ({ item: item(raw) })),
+            .then(raw => {
+                const result = item(raw);
+                if (result.id !== args.itemId)
+                    throw new Error('invalid_response');
+                return { item: result };
+            }),
         download: downloads.download,
         downloadRelease: downloads.downloadRelease,
         seasons: (args, host) => list(host, '/Shows/' + segment(args.seriesId) + '/Seasons', args),
@@ -329,7 +454,7 @@ export function createSource(configuration, sourceHost) {
         resume: (args, host) => list(host, userPath('/Items/Resume'), args, { MediaTypes: 'Video' }),
         nextUp: (args, host) => list(host, '/Shows/NextUp', args),
         latest: (args, host) => {
-            const limit = Math.min(Math.max(args.limit || 24, 1), 100);
+            const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit : 24, 1), 100);
             return request(host, 'GET', userPath('/Items/Latest'), { ParentId: args.parentId, Limit: limit,
                 Fields: fields, EnableUserData: true }).then(rows => page(rows, 0, limit + 1));
         },
@@ -339,7 +464,7 @@ export function createSource(configuration, sourceHost) {
         filterOptions: (args, host) => {
             const scope = { UserId: userId, ParentId: args.parentId, IncludeItemTypes: collectionTypes[args.collectionType],
                 Recursive: true };
-            const names = path => request(host, 'GET', path, scope).then(r => (r.Items || []).map(row => row.Name), () => []);
+            const names = path => request(host, 'GET', path, scope).then(r => records(rows(r)).map(row => text(row.Name)).filter(Boolean), () => []);
             return Promise.all([names('/Genres'), names('/OfficialRatings'), names('/Tags'), names('/Years')])
                 .then(([genres, ratings, tags, years]) => ({ genres: genres, officialRatings: ratings, tags: tags,
                     years: years.map(Number).filter(Number.isInteger) }));
@@ -354,13 +479,16 @@ export function createSource(configuration, sourceHost) {
         },
 
         resolve: (args, host) => {
+            const key = segment(args.itemId);
             const position = tickInteger(args.positionTicks);
+            if (args.variantId !== undefined && (typeof args.variantId !== 'string' || !id(args.variantId)))
+                throw new Error('selected_variant_unavailable');
             const localNetwork = args.unlimitedLocalNetwork && !args.maxBitrate
                 ? request(host, 'GET', '/System/Endpoint').then(
                     endpoint => endpoint.IsLocal === true || endpoint.IsInNetwork === true, () => false)
                 : Promise.resolve(false);
             const playbackInfo = localNetwork.then(local => request(host, 'POST',
-                '/Items/' + segment(args.itemId) + '/PlaybackInfo', { UserId: userId }, {
+                '/Items/' + key + '/PlaybackInfo', { UserId: userId }, {
                     UserId: userId, MediaSourceId: args.variantId, StartTimeTicks: position,
                     MaxStreamingBitrate: maxBitrate(args, local), DeviceProfile: deviceProfile(args, local),
                     AudioStreamIndex: args.audioStreamIndex, SubtitleStreamIndex: args.subtitleStreamIndex,
@@ -369,44 +497,32 @@ export function createSource(configuration, sourceHost) {
                     AllowVideoStreamCopy: !args.forceTranscode, AllowAudioStreamCopy: true
                 }));
             // Item type distinguishes audio, and chapters carry Emby's skip markers.
-            const details = request(host, 'GET', userPath('/Items/' + segment(args.itemId)), { Fields: 'Chapters,MediaSources' })
-                .then(raw => raw && String(raw.Id) === args.itemId ? raw : null, () => null);
+            const details = request(host, 'GET', userPath('/Items/' + key), { Fields: 'Chapters,MediaSources' })
+                .then(raw => itemId(raw.Id) === args.itemId ? raw : null, () => null);
             const thumbnails = args.videoPreviews === false ? Promise.resolve(null)
-                : request(host, 'GET', '/Items/' + segment(args.itemId) + '/ThumbnailSet', { Width: 320 })
+                : request(host, 'GET', '/Items/' + key + '/ThumbnailSet', { Width: 320 })
                     .then(raw => raw, () => null);
             return Promise.all([playbackInfo, details, localNetwork, thumbnails]).then(([playback, raw, local, previews]) => {
+                const reject = error => closeUnusedLive(host, playback).then(() => { throw error; });
                 if (playback.ErrorCode)
-                    throw new Error('playback_unavailable');
-                const sources = playback.MediaSources || [];
-                const source = args.variantId ? sources.find(s => String(s.Id) === args.variantId) : sources[0];
-                if (!source)
-                    throw new Error('selected_variant_unavailable');
-                let url;
-                let playMethod;
-                const copy = !args.forceTranscode && canCopySource(source, args, local);
-                if (copy && source.SupportsDirectPlay) {
-                    const audio = (raw && (raw.MediaType === 'Audio' || raw.Type === 'Audio' || raw.Type === 'AudioBook'))
-                        || ((source.MediaStreams || []).some(s => s.Type === 'Audio')
-                            && !(source.MediaStreams || []).some(s => s.Type === 'Video'));
-                    url = server + '/emby/' + (audio ? 'Audio/' : 'Videos/') + segment(args.itemId) + '/stream?'
-                        + query({ static: true, MediaSourceId: source.Id, DeviceId: device.id,
-                            PlaySessionId: playback.PlaySessionId, LiveStreamId: source.LiveStreamId });
-                    playMethod = 'DirectPlay';
-                } else if (copy && source.SupportsDirectStream && source.DirectStreamUrl
-                    && (args.preferRemux || !source.TranscodingUrl)) {
-                    url = streamUrl(source.DirectStreamUrl);
-                    playMethod = 'DirectStream';
-                } else if (source.TranscodingUrl) {
-                    url = streamUrl(source.TranscodingUrl);
-                    playMethod = /[?&]VideoCodec=copy(?:&|$)/i.test(url) ? 'DirectStream' : 'Transcode';
-                    if (!copy && playMethod === 'DirectStream')
-                        throw new Error('selected_variant_unplayable');
-                } else {
-                    // SupportsDirectStream alone never authorizes a static original-file fallback.
-                    throw new Error('selected_variant_unplayable');
+                    return reject(new Error('playback_unavailable'));
+                const sources = mediaSources(playback.MediaSources).filter(s => !args.variantId || id(s.Id) === args.variantId);
+                if (!sources.length)
+                    return reject(new Error('selected_variant_unavailable'));
+                let chosen, source, problem;
+                for (const candidate of sources) {
+                    try {
+                        chosen = playSource(args, playback, candidate, raw, local);
+                        source = candidate;
+                        break;
+                    } catch (error) { if (!problem) problem = error; }
                 }
-                if (playback.PlaySessionId)
-                    sessions.set(playback.PlaySessionId, { liveStreamId: source.RequiresClosing ? source.LiveStreamId : '',
+                if (!chosen)
+                    return reject(problem);
+                const { url, playMethod } = chosen;
+                const sessionId = id(playback.PlaySessionId);
+                if (sessionId)
+                    sessions.set(sessionId, { liveStreamId: source.RequiresClosing === true ? id(source.LiveStreamId) : '',
                         transcoding: playMethod !== 'DirectPlay' });
                 const preview = args.videoPreviews === false ? undefined
                     : trickplay(raw, source.Id, previews, server, { 'X-Emby-Token': token });
@@ -415,20 +531,25 @@ export function createSource(configuration, sourceHost) {
                     host.log('trace', 'Emby seek-preview availability', { enabled: args.videoPreviews !== false,
                         available: Boolean(preview), reason: args.videoPreviews === false ? 'disabled'
                             : preview ? 'available' : 'no_matching_thumbnail_index' });
-                return { url: url, headers: { 'X-Emby-Token': token }, variantId: String(source.Id),
-                    playSessionId: playback.PlaySessionId || '', playMethod: playMethod,
-                    container: ((playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer)
-                        || source.Container || '').split(',')[0],
-                    streams: (source.MediaStreams || []).map(stream),
-                    segments: segments(source.Chapters ? source : raw),
-                    trickplay: preview };
+                const rawSources = array(raw && raw.MediaSources);
+                const sameEdition = raw && (id(source.Id) === itemId(raw.Id)
+                    || (rawSources.length === 1 && id(rawSources[0] && rawSources[0].Id) === id(source.Id)));
+                const result = Object.assign({ url: url, headers: { 'X-Emby-Token': token }, variantId: id(source.Id),
+                    playSessionId: sessionId || '', playMethod: playMethod,
+                    container: container(playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer),
+                    streams: tracks(source.MediaStreams).map(track => playbackTrack(track, source, key, playMethod)).filter(Boolean),
+                    segments: segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
+                        RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
+                    trickplay: preview }, playbackMetadata(source, playMethod === 'DirectPlay'
+                        && !source.IsInfiniteStream && !source.LiveStreamId));
+                return closeUnusedLive(host, playback, source).then(() => result);
             });
         },
         segments: (args, host) => request(host, 'GET', userPath('/Items/' + segment(args.itemId)), { Fields: 'Chapters' })
-            .then(raw => ({ segments: segments(raw) })),
+            .then(raw => ({ segments: itemId(raw.Id) === args.itemId ? segments(raw) : [] })),
         report: (args, host) => {
-            const endpoint = { start: '/Sessions/Playing', progress: '/Sessions/Playing/Progress',
-                stop: '/Sessions/Playing/Stopped' }[args.event];
+            const endpoint = new Map([['start', '/Sessions/Playing'], ['progress', '/Sessions/Playing/Progress'],
+                ['stop', '/Sessions/Playing/Stopped']]).get(args.event);
             if (!endpoint)
                 throw new Error('invalid_report');
             const index = value => (Number.isInteger(value) && value >= 0 ? value : undefined);
@@ -439,21 +560,13 @@ export function createSource(configuration, sourceHost) {
                 PlayMethod: args.playMethod, AudioStreamIndex: index(args.audioStreamIndex),
                 SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
                 CanSeek: true, Failed: Boolean(args.failed)
-            }, catalogue.queueFields(args))).then(() => {
-                if (args.event !== 'stop')
-                    return {};
-                const session = sessions.get(args.playSessionId);
-                sessions.delete(args.playSessionId);
-                const cleanup = [];
-                if (args.playSessionId && ((session && session.transcoding)
-                    || args.playMethod === 'Transcode' || args.playMethod === 'DirectStream'))
-                    cleanup.push(request(host, 'DELETE', '/Videos/ActiveEncodings', {
-                        DeviceId: device.id, PlaySessionId: args.playSessionId }));
-                if (session && session.liveStreamId)
-                    cleanup.push(request(host, 'POST', '/LiveStreams/Close', {
-                        LiveStreamId: session.liveStreamId, PlaySessionId: args.playSessionId }));
-                return Promise.all(cleanup).then(() => ({}));
-            });
+            }, catalogue.queueFields(args))).then(
+                () => args.event === 'stop' ? cleanup() : {},
+                error => args.event === 'stop' ? cleanup().then(() => { throw error; }, () => { throw error; })
+                    : Promise.reject(error));
+            function cleanup() {
+                return closePlayback(host, id(args.playSessionId), args.playMethod === 'Transcode' || args.playMethod === 'DirectStream');
+            }
         },
 
         favorite: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
@@ -482,6 +595,8 @@ export function createSource(configuration, sourceHost) {
                 if (!args.newName)
                     return { pick: { kind: 'rename', itemId: args.itemId } };
                 return request(host, 'GET', userPath('/Items/' + id)).then(raw => {
+                    if (itemId(raw.Id) !== args.itemId)
+                        throw new Error('invalid_response');
                     raw.Name = args.newName;
                     return request(host, 'POST', '/Items/' + id, {}, raw);
                 }).then(() => ({ changed: true, itemId: args.itemId, message: 'Renamed' }));
@@ -496,7 +611,8 @@ export function createSource(configuration, sourceHost) {
         // Where an item could be added, for the picker.
         targets: (args, host) => request(host, 'GET', userPath('/Items'), { Recursive: true,
             IncludeItemTypes: args.kind === 'playlist' ? 'Playlist' : 'BoxSet', SortBy: 'SortName', Limit: 500 })
-            .then(result => ({ items: (result.Items || []).map(row => ({ id: String(row.Id), title: row.Name || '' })) })),
+            .then(result => ({ items: records(rows(result)).filter(row => itemId(row.Id))
+                .map(row => ({ id: itemId(row.Id), title: text(row.Name) })) })),
 
         signOut: (args, host) => {
             if (disconnect)

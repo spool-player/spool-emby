@@ -1,5 +1,13 @@
 // SPDX-License-Identifier: MPL-2.0
 // Optional catalogue contracts. All IDs here are server IDs, never host-scoped IDs.
+import { id, itemId, object } from './dto.mjs';
+
+function entrySegment(value) {
+    if (typeof value !== 'string' || !id(value) || value.split('/').some(part => part === '.' || part === '..')
+        || /[,\\]|%(?:25|2e|2f|5c)/i.test(value))
+        throw new Error('missing_id');
+    return encodeURIComponent(value);
+}
 export function createCatalogue({ request, list, userPath, segment, capabilities, userId, emby = false }) {
     let policy = null;
     let policyGeneration = 0;
@@ -19,11 +27,17 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         return request(host, 'GET', userPath('')).then(user => {
             if (generation !== policyGeneration)
                 throw new Error('permissions_changed');
-            policy = user.Policy || {};
+            if (!object(user.Policy) || (user.Id !== undefined && itemId(user.Id) !== userId))
+                throw new Error('permission_denied');
+            policy = user.Policy;
             return policy;
         });
     }
-    const rawItem = (host, id) => request(host, 'GET', userPath('/Items/' + segment(id)));
+    const rawItem = (host, id) => request(host, 'GET', userPath('/Items/' + segment(id))).then(raw => {
+        if (itemId(raw.Id) !== id)
+            throw new Error('invalid_response');
+        return raw;
+    });
     function collectionAllowed(p) {
         return p.EnableCollectionManagement === true || p.IsAdministrator === true;
     }
@@ -107,6 +121,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             return {};
         if (args.queue !== undefined || args.queueIndex !== undefined)
             requireCapability('playbackQueueReporting');
+        let pending = queue;
         if (args.queue !== undefined) {
             const snapshot = args.queue;
             if (!snapshot || typeof snapshot.revision !== 'string' || !snapshot.revision
@@ -114,18 +129,19 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
                 throw new Error('invalid_queue');
             if (!queue || snapshot.revision !== queue.revision) {
                 const items = snapshot.items.map(row => {
-                    if (!row || typeof row.itemId !== 'string' || !row.itemId
+                    if (!row || typeof row.itemId !== 'string' || !itemId(row.itemId)
                         || (row.mediaType !== 'audio' && row.mediaType !== 'video')
                         || (row.entryId !== undefined && (typeof row.entryId !== 'string' || !row.entryId)))
                         throw new Error('invalid_queue');
                     return Object.freeze({ Id: row.itemId, PlaylistItemId: row.entryId });
                 });
-                queue = Object.freeze({ revision: snapshot.revision, items: Object.freeze(items) });
+                pending = Object.freeze({ revision: snapshot.revision, items: Object.freeze(items) });
             }
         }
         if (args.queueIndex !== undefined && (!Number.isInteger(args.queueIndex) || args.queueIndex < 0
-            || (queue && args.queueIndex >= queue.items.length)))
+            || (pending && args.queueIndex >= pending.items.length)))
             throw new Error('invalid_queue');
+        queue = pending;
         return queue ? { NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
             PlaylistLength: queue.items.length } : {};
     }
@@ -191,7 +207,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         },
         collectionRemove: (args, host) => {
             requireCapability('collectionEditing');
-            segment(args.entryId);
+            entrySegment(args.entryId);
             return container(host, args.containerId).then(info => {
                 if (!info.removable)
                     throw new Error('permission_denied');
@@ -203,13 +219,14 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         },
         collectionMove: (args, host) => {
             requireCapability('collectionEditing');
+            const entry = entrySegment(args.entryId);
             if (!Number.isInteger(args.index) || args.index < 0)
                 throw new Error('invalid_index');
             return container(host, args.containerId).then(info => {
                 if (info.moveMode !== 'index')
                     throw new Error('permission_denied');
                 return request(host, 'POST', '/Playlists/' + segment(args.containerId) + '/Items/'
-                    + segment(args.entryId) + '/Move/' + args.index).then(() => ({}));
+                    + entry + '/Move/' + args.index).then(() => ({}));
             });
         }
     };

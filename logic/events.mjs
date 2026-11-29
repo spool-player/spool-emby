@@ -4,6 +4,7 @@
 // a drop.
 
 import { ticks } from './items.mjs';
+import { array, itemId, object, records, text } from './dto.mjs';
 
 const playstate = {
     Stop: 'stop', Pause: 'pause', Unpause: 'unpause', PlayPause: 'playPause', NextTrack: 'next',
@@ -27,37 +28,55 @@ const keys = {
 
 export const remoteCommands = Object.keys(general).concat(Object.keys(keys), ['SendKey', 'SendString', 'SetVolume',
     'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'DisplayContent', 'DisplayMessage']);
+const own = (map, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
+const number = value => typeof value === 'number' || (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value))
+    ? Number(value) : NaN;
 
 function remoteGeneral(name, args) {
-    if (general[name])
+    if (own(general, name))
         return Object.assign({ command: general[name][0] }, general[name][1]);
-    if (keys[name])
+    if (own(keys, name))
         return { command: 'key', name: keys[name] };
     switch (name) {
-    case 'SendKey': return keys[args.Key] ? { command: 'key', name: keys[args.Key] } : null;
-    case 'SendString': return { command: 'text', value: String(args.String || '') };
-    case 'SetVolume': return { command: 'volume', value: Number(args.Volume) || 0 };
-    case 'SetAudioStreamIndex': return { command: 'audioTrack', index: Number(args.Index) };
-    case 'SetSubtitleStreamIndex': return { command: 'subtitleTrack', index: Number(args.Index) };
-    case 'SetRepeatMode': return { command: 'repeat', mode: String(args.RepeatMode || 'RepeatNone') };
-    case 'DisplayContent': return { command: 'show', itemId: String(args.ItemId || ''), itemType: args.ItemType || '', title: args.ItemName || '' };
-    case 'DisplayMessage': return { command: 'message', text: String(args.Text || '') };
+    case 'SendKey': return own(keys, args.Key) ? { command: 'key', name: keys[args.Key] } : null;
+    case 'SendString': return { command: 'text', value: text(args.String) };
+    case 'SetVolume': {
+        const value = number(args.Volume);
+        return value >= 0 && value <= 100 ? { command: 'volume', value: value } : null;
+    }
+    case 'SetAudioStreamIndex':
+    case 'SetSubtitleStreamIndex': {
+        const subtitle = name === 'SetSubtitleStreamIndex';
+        const index = number(args.Index);
+        return Number.isSafeInteger(index) && index >= (subtitle ? -1 : 0)
+            ? { command: subtitle ? 'subtitleTrack' : 'audioTrack', index: index } : null;
+    }
+    case 'SetRepeatMode': return ['RepeatNone', 'RepeatOne', 'RepeatAll'].includes(args.RepeatMode)
+        ? { command: 'repeat', mode: args.RepeatMode } : null;
+    case 'DisplayContent': return itemId(args.ItemId)
+        ? { command: 'show', itemId: itemId(args.ItemId), itemType: text(args.ItemType), title: text(args.ItemName) } : null;
+    case 'DisplayMessage': return { command: 'message', text: text(args.Text) };
     default: return null;
     }
 }
 
 export function translate(message, emit) {
+    if (!object(message))
+        return;
     const data = message.Data || {};
     switch (message.MessageType) {
-    case 'Play':
-        emit('remote', { command: 'play', itemIds: (data.ItemIds || []).map(String), index: data.StartIndex || 0,
-            positionTicks: ticks(data.StartPositionTicks) || '0',
-            mode: { PlayNext: 'next', PlayLast: 'last', PlayShuffle: 'shuffle' }[data.PlayCommand] || 'now' });
+    case 'Play': {
+        const ids = array(data.ItemIds).map(itemId);
+        const index = data.StartIndex === undefined || data.StartIndex === null ? 0 : number(data.StartIndex);
+        if (ids.length > 0 && ids.every(Boolean) && Number.isSafeInteger(index) && index >= 0 && index < ids.length)
+            emit('remote', { command: 'play', itemIds: ids, index: index, positionTicks: ticks(data.StartPositionTicks) || '0',
+                mode: own({ PlayNext: 'next', PlayLast: 'last', PlayShuffle: 'shuffle' }, data.PlayCommand) || 'now' });
         break;
+    }
     case 'Playstate':
-        if (data.Command === 'Seek')
-            emit('remote', { command: 'seek', positionTicks: ticks(data.SeekPositionTicks) || '0' });
-        else if (playstate[data.Command])
+        if (data.Command === 'Seek' && ticks(data.SeekPositionTicks) !== undefined)
+            emit('remote', { command: 'seek', positionTicks: ticks(data.SeekPositionTicks) });
+        else if (own(playstate, data.Command))
             emit('remote', { command: playstate[data.Command] });
         break;
     case 'GeneralCommand': {
@@ -70,9 +89,9 @@ export function translate(message, emit) {
         emit('changed', {});
         break;
     case 'UserDataChanged':
-        for (const entry of data.UserDataList || [])
-            if (entry.ItemId)
-                emit('changed', { itemId: String(entry.ItemId) });
+        for (const entry of records(data.UserDataList))
+            if (itemId(entry.ItemId))
+                emit('changed', { itemId: itemId(entry.ItemId) });
         break;
     }
 }
@@ -94,7 +113,7 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
                 send({ MessageType: 'KeepAlive' });
                 ping(generation);
             }
-        });
+        }, () => {});
     }
     function open() {
         if (stopped)
@@ -104,7 +123,10 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
         } catch (error) {
             return;
         }
+        const opened = socket;
         socket.onopen = () => {
+            if (stopped || socket !== opened)
+                return;
             if (invalidatePolicy)
                 invalidatePolicy();
             failures = 0;
@@ -112,18 +134,22 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
             ping(++pings);
         };
         socket.onmessage = text => {
+            if (stopped || socket !== opened)
+                return;
             let message;
             try {
                 message = JSON.parse(text);
             } catch (error) {
                 return;
             }
+            if (!object(message))
+                return;
             if (invalidatePolicy && ['UserUpdated', 'UserDeleted', 'UserConfigurationUpdated',
                 'UserPolicyUpdated'].indexOf(message.MessageType) >= 0)
                 invalidatePolicy();
             if (outboundEnabled && message.MessageType === 'Sessions' && Array.isArray(message.Data)) {
-                for (const session of message.Data.slice(0, 128)) {
-                    if (typeof session.Id === 'string' && session.Id && session.DeviceId !== (host.device || {}).id)
+                for (const session of records(message.Data.slice(0, 128))) {
+                    if (typeof session.Id === 'string' && itemId(session.Id) && session.DeviceId !== (host.device || {}).id)
                         host.emit('remoteChanged', { targetId: session.Id });
                 }
             }
@@ -136,12 +162,14 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
             }
         };
         socket.onclose = () => {
+            if (socket !== opened)
+                return;
             socket = null;
             pings += 1;
             if (stopped)
                 return;
             failures += 1;
-            host.delay(Math.min(60, 2 ** Math.min(failures, 6)) * 1000).then(open);
+            host.delay(Math.min(60, 2 ** Math.min(failures, 6)) * 1000).then(open, () => {});
         };
     }
     open();
