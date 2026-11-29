@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+pragma ComponentBehavior: Bound
 import QtQuick
 import Spool
 import "../logic/connect-flow.mjs" as ConnectFlow
@@ -54,7 +55,11 @@ ServerLogin {
                                         ? "Emby Connect or the selected server couldn't be reached. Try again." : "")
             onRetryRequested: flow.start()
             onBackRequested: root.back()
-            onChoiceSelected: index => flow.select(connections[index].member, connections[index].connection)
+            onChoiceSelected: index => {
+                const choice = connections[index]
+                if (flow && choice)
+                    flow.select(choice.member, choice.connection)
+            }
             Component.onCompleted: {
                 // Link-aware Spool builds show the address as a link.
                 if (typeof linkUrl === "string")

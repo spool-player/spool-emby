@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MPL-2.0
+pragma ComponentBehavior: Bound
 import QtQuick
 import Spool
 
