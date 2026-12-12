@@ -2,6 +2,9 @@
 // Optional user preferences and application-owned DisplayPreferences documents.
 import { itemId, object } from './dto.mjs';
 const maxBytes = 65536;
+// Documents per account. The server does not cap DisplayPreferences documents;
+// this keeps Spool's settings, chain library and per-device data well bounded.
+const maxDocuments = 16;
 const dataField = 'spool.data.v1';
 const preferenceFields = {
     audioLanguage: 'AudioLanguagePreference', audioMode: 'PlayDefaultAudioTrack',
@@ -194,7 +197,7 @@ export function createSettings({ request, userPath, capabilities, userId, emby =
         },
         dataInfo: () => {
             requireCapability('settingsStorage');
-            return { maxBytes: maxBytes, conditionalWrites: false };
+            return { maxBytes: maxBytes, maxDocuments: maxDocuments, conditionalWrites: false };
         },
         dataRead: (args, host) => {
             const path = dataKey(args, false);
