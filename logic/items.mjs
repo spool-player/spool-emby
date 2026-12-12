@@ -80,6 +80,9 @@ export function item(raw, features = {}) {
         // Season 0 holds specials; keep it rather than reading it as missing.
         season: Number.isInteger(raw.ParentIndexNumber) ? raw.ParentIndexNumber : undefined,
         episode: Number.isInteger(raw.IndexNumber) ? raw.IndexNumber : undefined,
+        // A file holding several episodes (S01E01-E02) ends its range here.
+        episodeEnd: Number.isInteger(raw.IndexNumberEnd) && Number.isInteger(raw.IndexNumber)
+            && raw.IndexNumberEnd > raw.IndexNumber ? raw.IndexNumberEnd : undefined,
         album: raw.Album || '', albumId: id(raw.AlbumId), albumArtist: raw.AlbumArtist || '',
         posterTag: images.Primary || '', logoTag: images.Logo || '', bannerTag: images.Banner || '',
         thumbTag: text(images.Thumb) || (features.artworkOwners && itemId(raw.ParentThumbItemId) ? text(raw.ParentThumbImageTag) : ''),
