@@ -630,6 +630,12 @@ function baselineRepairs() {
     check(entries[0].id === entries[1].id && entries[0].entryId === '0'
         && entries[1].entryId === 'opaque/second:entry', 'duplicate media occurrences keep separate opaque entry IDs');
     check(item({ Id: 'film' }).entryId === undefined, 'ordinary media has no invented entry ID');
+    const range = item({ Id: 'double', Type: 'Episode', ParentIndexNumber: 1, IndexNumber: 1, IndexNumberEnd: 2 });
+    check(range.episode === 1 && range.episodeEnd === 2, 'a multi-episode file reports where its range ends');
+    check(item({ Id: 'single', Type: 'Episode', IndexNumber: 3, IndexNumberEnd: 3 }).episodeEnd === undefined
+        && item({ Id: 'odd', Type: 'Episode', IndexNumber: 3, IndexNumberEnd: 2 }).episodeEnd === undefined
+        && item({ Id: 'bare', Type: 'Episode', IndexNumberEnd: 2 }).episodeEnd === undefined,
+        'a single, inverted or unnumbered range has no end');
     const source = account('ua', 'token');
     const fixture = server({
         'GET /Users/ua/Items/film': { Id: 'film', Type: 'Movie' },
