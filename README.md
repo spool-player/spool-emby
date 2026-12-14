@@ -330,8 +330,16 @@ against an authorized real Emby server.
 
 ## Releasing
 
-Release **0.1.10** makes browse listings seekable: Spool can ask for any row with
-`offset` and load only what is on screen of a large library.
+Release **0.1.14** needs a Spool build that knows the `liveTv` capability; older
+builds refuse the package and keep the provider they have. Publish it in the store
+with `requires: ["liveTv"]`, as spool-jellyfin 0.2.18 was. It adds:
+
+- The event socket binds on Emby 4.10 (it names `api_key`), so library, user data
+  and remote-control events arrive.
+- Live TV for Emby Premiere servers: channels, the guide, On Now, live playback with
+  stream closing.
+- Remote channel up/down, guide, shuffle and quality commands; repeat and shuffle in
+  playback reports; trailers and extras; a 64-document settings budget.
 
 Keep the SDK pin current, bump `version` in `manifest.json`, then push a matching `v<version>` tag.
 After validation, use the version in the current manifest:
