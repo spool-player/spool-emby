@@ -293,7 +293,9 @@ export function createSource(configuration, sourceHost) {
     // Live updates and remote commands arrive here.
     let disconnect = null;
     if (server && token && sourceHost.socket) {
-        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ deviceId: device.id });
+        // Emby pairs a socket with its session by the api_key in the URL alone;
+        // without it the socket opens but no event or command ever arrives.
+        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ api_key: token, deviceId: device.id });
         disconnect = connect(sourceHost, socketUrl, headers(true), catalogue.invalidate,
             capabilities['remoteTargets'] === true);
         // Tell the server what this client can be asked to do.
