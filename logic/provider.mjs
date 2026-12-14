@@ -21,6 +21,7 @@ const browseFilters = ['filters', 'genres', 'officialRatings', 'tags', 'years', 
     'videoTypes', 'includeItemTypes', 'isHd', 'is4K', 'is3D', 'hasSubtitles', 'hasTrailer', 'hasSpecialFeature',
     'hasThemeSong', 'hasThemeVideo', 'isMissing', 'isUnaired'];
 const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
+const repeatModes = ['RepeatNone', 'RepeatAll', 'RepeatOne'];
 
 // PlaybackInfo is the authority for the selected edition, not catalogue details.
 function playbackMetadata(media, direct) {
@@ -605,6 +606,9 @@ export function createSource(configuration, sourceHost) {
                 SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
                 CanSeek: !live, Failed: Boolean(args.failed)
             }, live && session.liveStreamId ? { LiveStreamId: session.liveStreamId } : {},
+            // The host's repeat and shuffle, which Emby keeps as the session's PlayState.
+            repeatModes.includes(args.repeatMode) && args.event !== 'stop'
+                ? { RepeatMode: args.repeatMode, Shuffle: args.shuffled === true } : {},
             catalogue.queueFields(args))).then(
                 () => args.event === 'stop' ? cleanup() : {},
                 error => args.event === 'stop' ? cleanup().then(() => { throw error; }, () => { throw error; })

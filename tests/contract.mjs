@@ -356,7 +356,8 @@ export function run() {
         'POST /Playlists': {},
         'POST /Playlists/list-1/Items': {},
         'POST /Items/film/Delete': {},
-        'POST /Sessions/Playing': {}
+        'POST /Sessions/Playing': {}, 'POST /Sessions/Playing/Progress': {}, 'POST /Sessions/Playing/Stopped': {},
+        'DELETE /Videos/ActiveEncodings': {}
     });
 
     step = 'browse';
@@ -440,7 +441,21 @@ export function run() {
             const body = emby.calls[emby.calls.length - 1].body;
             check(body.PositionTicks === 10 && body.AudioStreamIndex === undefined && body.SubtitleStreamIndex === 2,
                 'report body');
-            return fails(() => a.report({ event: 'bogus' }, emby.host), 'invalid_report');
+            check(!('RepeatMode' in body) && !('Shuffle' in body), 'no repeat policy, none reported');
+            const reported = (event, extra) => a.report(Object.assign({ event: event, itemId: 'film',
+                variantId: 'theatrical', playSessionId: 'session', playMethod: 'DirectPlay', positionTicks: '10', rate: 1,
+                audioStreamIndex: -1, subtitleStreamIndex: -1 }, extra), emby.host)
+                .then(() => emby.calls.filter(call => call.path.indexOf('/Sessions/Playing') === 0).pop().body);
+            return reported('progress', { repeatMode: 'RepeatOne', shuffled: true }).then(progress => {
+                check(progress.RepeatMode === 'RepeatOne' && progress.Shuffle === true, 'repeat and shuffle are reported');
+                return reported('progress', { repeatMode: 'RepeatEverything', shuffled: true });
+            }).then(progress => {
+                check(!('RepeatMode' in progress) && !('Shuffle' in progress), 'an unknown repeat mode is not sent');
+                return reported('stop', { repeatMode: 'RepeatAll', shuffled: false });
+            }).then(stopped => {
+                check(!('RepeatMode' in stopped), 'a stop report carries no queue policy');
+                return fails(() => a.report({ event: 'bogus' }, emby.host), 'invalid_report');
+            });
         }).then(() => {
             step = 'item actions';
             return a.runItemAction({ action: 'playlist', itemId: 'film', itemType: 'Movie' }, emby.host);
