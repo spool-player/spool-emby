@@ -117,7 +117,7 @@ export function settingsContracts(emby = false) {
     chain = chain.then(() => {
         check(f.calls.length === 0, 'unsupported calls do no HTTP');
         check(source.dataInfo().conditionalWrites === false && source.dataInfo().maxBytes === 65536
-            && source.dataInfo().maxDocuments === 16,
+            && source.dataInfo().maxDocuments === 64,
             'DisplayPreferences advertises bounded replacement storage, never CAS');
         return source.preferencesRead({}, f.host);
     }).then(result => {

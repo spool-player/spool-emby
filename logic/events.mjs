@@ -17,7 +17,14 @@ const general = {
     ToggleStats: ['stats', {}], ToggleOsd: ['navigate', { to: 'toggle-osd' }],
     ToggleOsdMenu: ['navigate', { to: 'context-menu' }], ToggleContextMenu: ['navigate', { to: 'context-menu' }],
     ToggleFullscreen: ['navigate', { to: 'fullscreen' }], GoHome: ['navigate', { to: 'home' }],
-    GoToSettings: ['navigate', { to: 'settings' }], GoToSearch: ['navigate', { to: 'search' }]
+    GoToSettings: ['navigate', { to: 'settings' }], GoToSearch: ['navigate', { to: 'search' }],
+    ChannelUp: ['channelUp', {}], ChannelDown: ['channelDown', {}], Guide: ['navigate', { to: 'guide' }]
+};
+
+// Transport sent as general commands: understood, not advertised (Playstate
+// is how Emby asks for these).
+const transport = {
+    Play: ['unpause', {}], Unpause: ['unpause', {}], Pause: ['pause', {}], Stop: ['stop', {}], PlayNext: ['next', {}]
 };
 
 const keys = {
@@ -27,14 +34,16 @@ const keys = {
 };
 
 export const remoteCommands = Object.keys(general).concat(Object.keys(keys), ['SendKey', 'SendString', 'SetVolume',
-    'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'DisplayContent', 'DisplayMessage']);
+    'SetAudioStreamIndex', 'SetSubtitleStreamIndex', 'SetRepeatMode', 'SetShuffleQueue', 'SetPlaybackOrder',
+    'SetMaxStreamingBitrate', 'DisplayContent', 'DisplayMessage']);
 const own = (map, key) => typeof key === 'string' && Object.prototype.hasOwnProperty.call(map, key) ? map[key] : undefined;
 const number = value => typeof value === 'number' || (typeof value === 'string' && /^-?\d+(?:\.\d+)?$/.test(value))
     ? Number(value) : NaN;
 
 function remoteGeneral(name, args) {
-    if (own(general, name))
-        return Object.assign({ command: general[name][0] }, general[name][1]);
+    const mapped = own(general, name) || own(transport, name);
+    if (mapped)
+        return Object.assign({ command: mapped[0] }, mapped[1]);
     if (own(keys, name))
         return { command: 'key', name: keys[name] };
     switch (name) {
@@ -53,6 +62,16 @@ function remoteGeneral(name, args) {
     }
     case 'SetRepeatMode': return ['RepeatNone', 'RepeatOne', 'RepeatAll'].includes(args.RepeatMode)
         ? { command: 'repeat', mode: args.RepeatMode } : null;
+    case 'SetShuffleQueue': return ['Shuffle', 'Sorted'].includes(args.ShuffleMode)
+        ? { command: 'shuffle', value: args.ShuffleMode === 'Shuffle' } : null;
+    case 'SetPlaybackOrder': return ['Shuffle', 'Default'].includes(args.PlaybackOrder)
+        ? { command: 'shuffle', value: args.PlaybackOrder === 'Shuffle' } : null;
+    case 'SetMaxStreamingBitrate': {
+        const bitrate = number(args.Bitrate);
+        const height = args.Height === undefined || args.Height === null || args.Height === '' ? 0 : number(args.Height);
+        return [bitrate, height].every(value => Number.isSafeInteger(value) && value >= 0)
+            ? { command: 'quality', bitrate: bitrate, height: height } : null;
+    }
     case 'DisplayContent': return itemId(args.ItemId)
         ? { command: 'show', itemId: itemId(args.ItemId), itemType: text(args.ItemType), title: text(args.ItemName) } : null;
     case 'DisplayMessage': return { command: 'message', text: text(args.Text) };

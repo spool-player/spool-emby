@@ -13,6 +13,10 @@ test('manifest declarations match the capabilities offered to Spool', () => {
     const capabilities = Object.fromEntries(manifest.capabilities.map(name => [name, true]));
     const source = createSource({}, { capabilities: Object.assign({ undeclared: true }, capabilities) });
     assert.equal(manifest.format, 3);
-    assert.deepEqual(source.describe().capabilities, capabilities);
+    assert.equal(capabilities.liveTv, true);
+    // Live TV waits for the server to show the user a channel (tests/livetv.mjs).
+    const offered = Object.assign({}, capabilities);
+    delete offered.liveTv;
+    assert.deepEqual(source.describe().capabilities, offered);
     assert.deepEqual(createSource({}, {}).describe().capabilities, {});
 });

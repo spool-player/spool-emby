@@ -2,7 +2,7 @@
   "format": 3,
   "id": "spool.emby",
   "name": "Emby",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "publisher": "Spool",
   "summary": "Your Emby server",
   "homepage": "https://github.com/spool-player/spool-emby",
@@ -28,7 +28,8 @@
     "playbackQueueReporting",
     "playbackPreferences",
     "settingsStorage",
-    "remoteTargets"
+    "remoteTargets",
+    "liveTv"
   ],
   "origins": [
     "https://connect.emby.media"

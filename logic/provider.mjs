@@ -11,6 +11,7 @@ import { createSettings } from './settings.mjs';
 import { createRemote } from './remote.mjs';
 import { createConnect } from './connect.mjs';
 import { createDownloads } from './downloads.mjs';
+import { createLiveTv } from './livetv.mjs';
 import { array, http, id, itemId, object, records, text } from './dto.mjs';
 import { mediaUrl, validPath } from './urls.mjs';
 
@@ -20,6 +21,7 @@ const browseFilters = ['filters', 'genres', 'officialRatings', 'tags', 'years', 
     'videoTypes', 'includeItemTypes', 'isHd', 'is4K', 'is3D', 'hasSubtitles', 'hasTrailer', 'hasSpecialFeature',
     'hasThemeSong', 'hasThemeVideo', 'isMissing', 'isUnaired'];
 const pipeLists = ['genres', 'officialRatings', 'tags', 'studioIds'];
+const repeatModes = ['RepeatNone', 'RepeatAll', 'RepeatOne'];
 
 // PlaybackInfo is the authority for the selected edition, not catalogue details.
 function playbackMetadata(media, direct) {
@@ -135,7 +137,7 @@ export function createSource(configuration, sourceHost) {
     const token = configuration.token || '';
     const userId = configuration.userId || '';
     const sessions = new Map();
-    const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "lanProbe", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets"];
+    const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "lanProbe", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
     const capabilities = {};
     for (const id of declared) {
         if (sourceHost.capabilities && sourceHost.capabilities[id] === true)
@@ -155,6 +157,28 @@ export function createSource(configuration, sourceHost) {
     const connectLogin = createConnect(device, normalizeServer, headers, info);
     const streamUrl = value => mediaUrl(server, value);
     const downloads = createDownloads({ request, userPath, segment, query, streamUrl, server, token, device, userId });
+    const liveTv = createLiveTv({ request, list, page, userPath, userId });
+
+    // Live TV is offered once the server shows this user a channel, and
+    // checked again whenever the user's policy changes.
+    let liveOffered = false;
+    function offers() {
+        const current = Object.assign({}, capabilities);
+        delete current.liveTv;
+        if (liveOffered)
+            current.liveTv = true;
+        return current;
+    }
+    function refreshLiveTv() {
+        if (capabilities['liveTv'] !== true || !server || !token || !userId)
+            return;
+        liveTv.available(sourceHost).then(available => available, () => false).then(available => {
+            if (available === liveOffered)
+                return;
+            liveOffered = available;
+            sourceHost.emit('capabilitiesChanged', { capabilities: offers() });
+        });
+    }
 
     function headers(withToken) {
         const result = {
@@ -293,9 +317,13 @@ export function createSource(configuration, sourceHost) {
     // Live updates and remote commands arrive here.
     let disconnect = null;
     if (server && token && sourceHost.socket) {
-        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ deviceId: device.id });
-        disconnect = connect(sourceHost, socketUrl, headers(true), catalogue.invalidate,
-            capabilities['remoteTargets'] === true);
+        // Emby pairs a socket with its session by the api_key in the URL alone;
+        // without it the socket opens but no event or command ever arrives.
+        const socketUrl = server.replace(/^http/i, 'ws') + '/embywebsocket?' + query({ api_key: token, deviceId: device.id });
+        disconnect = connect(sourceHost, socketUrl, headers(true), () => {
+            catalogue.invalidate();
+            refreshLiveTv();
+        }, capabilities['remoteTargets'] === true);
         // Tell the server what this client can be asked to do.
         http(sourceHost, server + '/emby/Sessions/Capabilities/Full', {
             method: 'POST', headers: headers(true),
@@ -303,6 +331,8 @@ export function createSource(configuration, sourceHost) {
                 SupportsMediaControl: true, SupportsPersistentIdentifier: true })
         }).then(() => {}, () => {});
     }
+    if (sourceHost.http)
+        refreshLiveTv();
 
     return {
         remoteTargets: remote.remoteTargets,
@@ -313,7 +343,7 @@ export function createSource(configuration, sourceHost) {
         remoteControls: remote.remoteControls,
         remoteControl: remote.remoteControl,
         describe: () => ({
-            capabilities: capabilities,
+            capabilities: offers(),
             artwork: server + '/emby/Items/{itemId}/Images/{type}?tag={tag}&maxWidth={width}&quality={quality}&format={format}'
         }),
 
@@ -453,6 +483,15 @@ export function createSource(configuration, sourceHost) {
             { SeasonId: args.seasonId, Fields: fields + ',MediaSources' }),
         resume: (args, host) => list(host, userPath('/Items/Resume'), args, { MediaTypes: 'Video' }),
         nextUp: (args, host) => list(host, '/Shows/NextUp', args),
+        // Trailers and extras for the details page; Emby lists them in full.
+        relatedMedia: (args, host) => list(host, userPath('/Items/' + segment(args.itemId) + '/'
+            + (args.kind === 'trailers' ? 'LocalTrailers' : 'SpecialFeatures')), args),
+
+        channels: liveTv.channels,
+        guide: liveTv.guide,
+        onNow: liveTv.onNow,
+        guideRange: liveTv.guideRange,
+
         latest: (args, host) => {
             const limit = Math.min(Math.max(Number.isSafeInteger(args.limit) ? args.limit : 24, 1), 100);
             return request(host, 'GET', userPath('/Items/Latest'), { ParentId: args.parentId, Limit: limit,
@@ -499,7 +538,7 @@ export function createSource(configuration, sourceHost) {
             // Item type distinguishes audio, and chapters carry Emby's skip markers.
             const details = request(host, 'GET', userPath('/Items/' + key), { Fields: 'Chapters,MediaSources' })
                 .then(raw => itemId(raw.Id) === args.itemId ? raw : null, () => null);
-            const thumbnails = args.videoPreviews === false ? Promise.resolve(null)
+            const thumbnails = args.videoPreviews === false || args.itemType === 'TvChannel' ? Promise.resolve(null)
                 : request(host, 'GET', '/Items/' + key + '/ThumbnailSet', { Width: 320 })
                     .then(raw => raw, () => null);
             return Promise.all([playbackInfo, details, localNetwork, thumbnails]).then(([playback, raw, local, previews]) => {
@@ -521,10 +560,14 @@ export function createSource(configuration, sourceHost) {
                     return reject(problem);
                 const { url, playMethod } = chosen;
                 const sessionId = id(playback.PlaySessionId);
+                // A channel's source is an unending stream the server opened for this session.
+                // Other sources the server opens on request (channel plugins, say) stay ordinary
+                // videos: an opened stream alone does not make one live.
+                const live = args.itemType === 'TvChannel' || source.IsInfiniteStream === true;
                 if (sessionId)
                     sessions.set(sessionId, { liveStreamId: source.RequiresClosing === true ? id(source.LiveStreamId) : '',
-                        transcoding: playMethod !== 'DirectPlay' });
-                const preview = args.videoPreviews === false ? undefined
+                        transcoding: playMethod !== 'DirectPlay', live: live });
+                const preview = args.videoPreviews === false || live ? undefined
                     : trickplay(raw, source.Id, previews, server, { 'X-Emby-Token': token });
                 host.log('debug', 'Emby playback resolved', { playMethod: playMethod });
                 if (host.isLogEnabled('trace'))
@@ -538,9 +581,9 @@ export function createSource(configuration, sourceHost) {
                     playSessionId: sessionId || '', playMethod: playMethod,
                     container: container(playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer),
                     streams: tracks(source.MediaStreams).map(track => playbackTrack(track, source, key, playMethod)).filter(Boolean),
-                    segments: segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
+                    segments: live ? [] : segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
                         RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
-                    trickplay: preview }, playbackMetadata(source, playMethod === 'DirectPlay'
+                    trickplay: preview }, live ? { live: true } : playbackMetadata(source, playMethod === 'DirectPlay'
                         && !source.IsInfiniteStream && !source.LiveStreamId));
                 return closeUnusedLive(host, playback, source).then(() => result);
             });
@@ -553,14 +596,20 @@ export function createSource(configuration, sourceHost) {
             if (!endpoint)
                 throw new Error('invalid_report');
             const index = value => (Number.isInteger(value) && value >= 0 ? value : undefined);
+            const session = sessions.get(id(args.playSessionId));
+            const live = Boolean(session && session.live);
             return request(host, 'POST', endpoint, {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
                 PositionTicks: tickInteger(args.positionTicks), IsPaused: Boolean(args.paused),
                 IsMuted: Boolean(args.muted), VolumeLevel: args.volume, PlaybackRate: args.rate || 1,
                 PlayMethod: args.playMethod, AudioStreamIndex: index(args.audioStreamIndex),
                 SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
-                CanSeek: true, Failed: Boolean(args.failed)
-            }, catalogue.queueFields(args))).then(
+                CanSeek: !live, Failed: Boolean(args.failed)
+            }, live && session.liveStreamId ? { LiveStreamId: session.liveStreamId } : {},
+            // The host's repeat and shuffle, which Emby keeps as the session's PlayState.
+            repeatModes.includes(args.repeatMode) && args.event !== 'stop'
+                ? { RepeatMode: args.repeatMode, Shuffle: args.shuffled === true } : {},
+            catalogue.queueFields(args))).then(
                 () => args.event === 'stop' ? cleanup() : {},
                 error => args.event === 'stop' ? cleanup().then(() => { throw error; }, () => { throw error; })
                     : Promise.reject(error));

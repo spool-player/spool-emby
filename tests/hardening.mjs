@@ -313,8 +313,12 @@ function* malformedSocketEvents() {
             socket = { send: () => {}, close: () => socket.onclose() };
             return socket;
         }, delay: () => { ++delays; return new Promise(() => {}); } } });
-    check(!socketUrl.includes(token) && !socketUrl.includes('api_key') && socketHeaders['X-Emby-Token'] === token,
-        'socket authentication belongs in headers');
+    // Emby 4.10 ignores socket headers: a socket without api_key in its URL is
+    // never paired with a session ("Unable to determine session based on url").
+    const socketQuery = socketUrl.split('?')[1].split('&');
+    check(socketUrl.split('?')[0].endsWith('/embywebsocket') && socketQuery.includes('api_key=' + encodeURIComponent(token))
+        && socketQuery.includes('deviceId=' + device.id) && socketHeaders['X-Emby-Token'] === token,
+        'the socket names its token in the URL, where Emby looks for it');
     socket.onopen();
     const message = (type, data) => socket.onmessage(JSON.stringify({ MessageType: type, Data: data }));
     socket.onmessage('not JSON');
