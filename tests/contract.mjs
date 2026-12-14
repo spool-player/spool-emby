@@ -6,7 +6,7 @@
 // translation.
 
 import { createSource, normalizeServer } from '../logic/provider.mjs';
-import { translate } from '../logic/events.mjs';
+import { remoteCommands, translate } from '../logic/events.mjs';
 import { canCopySource, deviceProfile, maxBitrate, maxHeight } from '../logic/profile.mjs';
 import { item } from '../logic/items.mjs';
 
@@ -513,6 +513,30 @@ export function run() {
             check(events[2][1].itemIds[0] === '7' && events[2][1].mode === 'next', 'remote play');
             check(events[3][0] === 'changed' && events[3][1].itemId === 'film', 'user data changes');
             check(events[4][0] === 'changed', 'library changes');
+            const general = (name, args) => {
+                const emitted = [];
+                translate({ MessageType: 'GeneralCommand', Data: { Name: name, Arguments: args || {} } },
+                    (type, payload) => emitted.push([type, payload]));
+                return emitted.length === 1 && emitted[0][0] === 'remote' ? JSON.stringify(emitted[0][1]) : null;
+            };
+            for (const [name, args, expected] of [
+                ['ChannelUp', {}, { command: 'channelUp' }], ['ChannelDown', {}, { command: 'channelDown' }],
+                ['Guide', {}, { command: 'navigate', to: 'guide' }],
+                ['SetShuffleQueue', { ShuffleMode: 'Shuffle' }, { command: 'shuffle', value: true }],
+                ['SetShuffleQueue', { ShuffleMode: 'Sorted' }, { command: 'shuffle', value: false }],
+                ['SetPlaybackOrder', { PlaybackOrder: 'Default' }, { command: 'shuffle', value: false }],
+                ['SetMaxStreamingBitrate', { Bitrate: '8000000', Height: '720' }, { command: 'quality', bitrate: 8000000, height: 720 }],
+                ['SetMaxStreamingBitrate', { Bitrate: 0 }, { command: 'quality', bitrate: 0, height: 0 }],
+                ['Pause', {}, { command: 'pause' }], ['Play', {}, { command: 'unpause' }], ['Stop', {}, { command: 'stop' }],
+                ['PlayNext', {}, { command: 'next' }],
+                ['SetShuffleQueue', { ShuffleMode: 'Random' }, null], ['SetPlaybackOrder', {}, null],
+                ['SetMaxStreamingBitrate', { Bitrate: '-1' }, null], ['SetMaxStreamingBitrate', { Bitrate: '8e6' }, null]])
+                check(general(name, args) === (expected && JSON.stringify(expected)), 'general command ' + name + ' '
+                    + JSON.stringify(args));
+            for (const name of ['ChannelUp', 'ChannelDown', 'Guide', 'SetShuffleQueue', 'SetPlaybackOrder', 'SetMaxStreamingBitrate'])
+                check(remoteCommands.includes(name), 'the server is told this client takes ' + name);
+            check(!['Pause', 'Stop', 'PlayNext'].some(name => remoteCommands.includes(name)),
+                'transport stays with Playstate, where Emby sends it');
         }).then(qualityContract).then(baselineRepairs).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts)
         .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts);
