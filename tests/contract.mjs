@@ -16,6 +16,7 @@ import { remoteContracts } from './remote.mjs';
 import { connectContracts } from './connect.mjs';
 import { downloadContracts } from './downloads.mjs';
 import { hardeningContracts } from './hardening.mjs';
+import { liveTvContracts } from './livetv.mjs';
 let step = 'start';
 function check(value, message) {
     if (!value)
@@ -539,7 +540,8 @@ export function run() {
                 'transport stays with Playstate, where Emby sends it');
         }).then(qualityContract).then(baselineRepairs).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts)
-        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts);
+        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
+        .then(liveTvContracts);
 }
 
 function qualityContract() {

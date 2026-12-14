@@ -28,7 +28,8 @@
     "playbackQueueReporting",
     "playbackPreferences",
     "settingsStorage",
-    "remoteTargets"
+    "remoteTargets",
+    "liveTv"
   ],
   "origins": [
     "https://connect.emby.media"

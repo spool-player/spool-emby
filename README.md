@@ -14,6 +14,7 @@ Spool.
 | `logic/events.mjs` | The server's websocket, as remote-control and change events |
 | `logic/settings.mjs` | Optional native preferences and application-owned DisplayPreferences documents |
 | `logic/remote.mjs` | Negotiated outbound session control and occurrence-aware remote queues |
+| `logic/livetv.mjs` | Live TV: lineup, guide windows and On Now |
 | `logic/connect.mjs`, `logic/connect-flow.mjs` | Emby Connect transport and transient login-screen state |
 | `ui/Login.qml` | Emby Connect adapter and service labels for Spool's compiled login/linking surfaces |
 | `ui/Picker.qml` | Service command mappings for compiled item pickers and device controls |
@@ -201,6 +202,26 @@ and [DisplayPreferences POST](https://dev.emby.media/reference/RestAPI/DisplayPr
 Stateful fixtures cover unrelated-field preservation, account/document isolation,
 all normalized enum modes, policy denial, null/absence, conditional rejection,
 and document size/depth/corruption boundaries.
+
+## Live TV
+
+Emby runs Live TV for servers with Emby Premiere; a server without it reports
+no channels. The `liveTv` capability is offered only while the signed-in user
+may watch Live TV and the server has at least one channel; it is re-checked
+when the user's policy changes. `channels` pages the lineup in the server's
+channel order, with what is airing on each channel. `guide` returns the
+programmes overlapping a window of at most 24 hours on at most 100 channels, in
+start order. `onNow` lists airing programmes with their channel; `guideRange`
+is the span the server holds guide data for.
+
+A channel plays at its live edge: the server opens the live stream, playback
+reports carry its `LiveStreamId` and say the stream cannot seek, and stopping
+closes it (and the transcode, if any) even when the stop report fails, so the
+tuner is released. A source is live when it is a TvChannel (named in
+`resolve`'s `itemType`) or the server calls it infinite; another source the
+server opens on request stays an ordinary video. Live sessions have no seek
+previews and no skip markers. Remote `ChannelUp`, `ChannelDown` and `Guide`
+commands arrive as Spool commands.
 
 ## Playback and automatic quality
 

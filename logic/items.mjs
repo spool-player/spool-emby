@@ -26,6 +26,42 @@ export function ticks(value) {
     return Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined;
 }
 
+// Emby writes seven fractional digits, which Date.parse does not take.
+export function time(value) {
+    if (typeof value !== 'string' || !value)
+        return 0;
+    const parsed = Date.parse(value.replace(/(\.\d{3})\d+/, '$1'));
+    return Number.isFinite(parsed) ? parsed : 0;
+}
+
+const programmeFlags = [['IsLive', 'live'], ['IsPremiere', 'premiere'], ['IsRepeat', 'repeat'], ['IsNew', 'new'],
+    ['IsHD', 'hd'], ['IsMovie', 'movie'], ['IsSeries', 'series'], ['IsNews', 'news'], ['IsKids', 'kids'],
+    ['IsSports', 'sports']];
+
+// One guide cell; undefined when the row has no usable identity or airing window.
+export function programme(raw) {
+    if (!object(raw) || !itemId(raw.Id) || !itemId(raw.ChannelId))
+        return undefined;
+    const start = time(raw.StartDate);
+    const end = time(raw.EndDate);
+    if (!start || !end || end <= start)
+        return undefined;
+    const cell = { id: itemId(raw.Id), channelId: itemId(raw.ChannelId), title: text(raw.Name), startMs: start, endMs: end };
+    if (text(raw.EpisodeTitle))
+        cell.episodeTitle = raw.EpisodeTitle;
+    if (Number.isInteger(raw.ParentIndexNumber))
+        cell.season = raw.ParentIndexNumber;
+    if (Number.isInteger(raw.IndexNumber))
+        cell.episode = raw.IndexNumber;
+    const tag = text(object(raw.ImageTags) ? raw.ImageTags.Primary : '');
+    if (tag)
+        cell.thumbTag = tag;
+    const flags = programmeFlags.filter(([key]) => raw[key] === true).map(([, flag]) => flag);
+    if (flags.length)
+        cell.flags = flags;
+    return cell;
+}
+
 export const mediaSources = value => records(value).filter(source => id(source.Id) !== undefined);
 const typedStreams = value => records(value).filter(s => ['Video', 'Audio', 'Subtitle'].includes(s.Type));
 export const videoStreams = value => typedStreams(value).filter(s => s.Type === 'Video');
@@ -95,6 +131,27 @@ export function item(raw, features = {}) {
         officialRating: raw.OfficialRating || '', communityRating: raw.CommunityRating || 0,
         criticRating: raw.CriticRating || 0, externalIds: object(raw.ProviderIds) ? raw.ProviderIds : {}
     };
+    if (result.type === 'TvChannel') {
+        const number = text(raw.ChannelNumber) || text(raw.Number);
+        if (number)
+            result.channelNumber = number;
+        if (raw.ChannelType === 'Radio')
+            result.radio = true;
+        const airing = object(raw.CurrentProgram) ? programme(Object.assign({ ChannelId: raw.Id }, raw.CurrentProgram)) : undefined;
+        if (airing)
+            result.airing = airing;
+    } else if (raw.Type === 'Program') {
+        // Emby calls a guide entry a Program; Spool's name says what it is.
+        result.type = 'TvProgram';
+        const cell = programme(raw);
+        if (cell) {
+            result.channelId = cell.channelId;
+            result.startMs = cell.startMs;
+            result.endMs = cell.endMs;
+        }
+        if (text(raw.ChannelName))
+            result.channelName = raw.ChannelName;
+    }
     if (raw.People)
         result.people = records(raw.People).filter(p => itemId(p.Id)).map(p => ({
             id: itemId(p.Id), name: text(p.Name), type: text(p.Type), role: text(p.Role), imageTag: text(p.PrimaryImageTag)
