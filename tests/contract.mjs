@@ -10,7 +10,7 @@ import { remoteCommands, translate } from '../logic/events.mjs';
 import { canCopySource, deviceProfile, maxBitrate, maxHeight } from '../logic/profile.mjs';
 import { item } from '../logic/items.mjs';
 
-import { catalogueContracts } from './catalogue.mjs';
+import { catalogueContracts, relatedMediaContracts } from './catalogue.mjs';
 import { settingsContracts } from './settings.mjs';
 import { remoteContracts } from './remote.mjs';
 import { connectContracts } from './connect.mjs';
@@ -541,7 +541,7 @@ export function run() {
         }).then(qualityContract).then(baselineRepairs).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts)
         .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
-        .then(liveTvContracts);
+        .then(liveTvContracts).then(relatedMediaContracts);
 }
 
 function qualityContract() {

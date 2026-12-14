@@ -247,3 +247,26 @@ export function catalogueContracts() {
                 'unsupported_capability'))
             .then(() => check(calls.length === callsBeforeLegacy, 'unnegotiated optional operations never send HTTP'));
 }
+
+// Trailers and extras come from the user's item lists, whole.
+export function relatedMediaContracts() {
+    const calls = [];
+    const host = {
+        device: { id: 'device' }, capabilities: {}, emit: () => {}, isLogEnabled: () => false, log: () => {},
+        http: (url, options) => {
+            const path = url.replace(/^https:\/\/media.example\/emby/, '').split('?')[0];
+            calls.push({ path: path, query: parameters(url), method: options.method });
+            if (path === '/Users/u/Items/film/SpecialFeatures')
+                return response([{ Id: 'extra', Type: 'Video', Name: 'Making of' }]);
+            if (path === '/Users/u/Items/film/LocalTrailers')
+                return response([{ Id: 'trailer', Type: 'Trailer', Name: 'Trailer' }]);
+            return response({}, 404);
+        }
+    };
+    const source = createSource({ server: 'https://media.example', token: 't', userId: 'u' }, host);
+    return source.relatedMedia({ itemId: 'film', kind: 'extras', limit: 100 }, host).then(extras => {
+        check(extras.items.length === 1 && extras.items[0].id === 'extra' && extras.exhausted
+            && calls[0].method === 'GET' && calls[0].query.UserId === 'u', 'special features arrive as one complete list');
+        return source.relatedMedia({ itemId: 'film', kind: 'trailers', limit: 100 }, host);
+    }).then(trailers => check(trailers.items.length === 1 && trailers.items[0].id === 'trailer', 'local trailers list'));
+}

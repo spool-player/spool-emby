@@ -482,6 +482,10 @@ export function createSource(configuration, sourceHost) {
             { SeasonId: args.seasonId, Fields: fields + ',MediaSources' }),
         resume: (args, host) => list(host, userPath('/Items/Resume'), args, { MediaTypes: 'Video' }),
         nextUp: (args, host) => list(host, '/Shows/NextUp', args),
+        // Trailers and extras for the details page; Emby lists them in full.
+        relatedMedia: (args, host) => list(host, userPath('/Items/' + segment(args.itemId) + '/'
+            + (args.kind === 'trailers' ? 'LocalTrailers' : 'SpecialFeatures')), args),
+
         channels: liveTv.channels,
         guide: liveTv.guide,
         onNow: liveTv.onNow,
