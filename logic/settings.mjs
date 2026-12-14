@@ -2,9 +2,10 @@
 // Optional user preferences and application-owned DisplayPreferences documents.
 import { itemId, object } from './dto.mjs';
 const maxBytes = 65536;
-// Documents per account. The server does not cap DisplayPreferences documents;
-// this keeps Spool's settings, chain library and per-device data well bounded.
-const maxDocuments = 16;
+// Documents per account. Emby 4.10.2.0 kept 256 documents of 64 KiB per user
+// and client; this keeps Spool's settings, chain library and per-device data
+// well bounded at the budget Spool asks every server for.
+const maxDocuments = 64;
 const dataField = 'spool.data.v1';
 const preferenceFields = {
     audioLanguage: 'AudioLanguagePreference', audioMode: 'PlayDefaultAudioTrack',
