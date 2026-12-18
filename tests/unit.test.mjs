@@ -3,10 +3,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSource } from '../logic/provider.mjs';
+import { accountKeyContracts } from './account-key.mjs';
 import { hardeningCases } from './hardening.mjs';
 
 for (const [name, run] of hardeningCases)
     test(name, run);
+
+test('the account key is userId@serverId, whatever the address and names', accountKeyContracts);
 
 test('manifest declarations match the capabilities offered to Spool', () => {
     const manifest = JSON.parse(readFileSync(new URL('../manifest.json', import.meta.url), 'utf8'));
