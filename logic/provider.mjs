@@ -595,12 +595,18 @@ export function createSource(configuration, sourceHost) {
                 ['stop', '/Sessions/Playing/Stopped']]).get(args.event);
             if (!endpoint)
                 throw new Error('invalid_report');
+            const position = tickInteger(args.positionTicks);
             const index = value => (Number.isInteger(value) && value >= 0 ? value : undefined);
             const session = sessions.get(id(args.playSessionId));
             const live = Boolean(session && session.live);
-            return request(host, 'POST', endpoint, {}, Object.assign({
+            const restart = args.transition === 'restart';
+            // Quality and stream restarts keep the same play: end the old server
+            // transcode without posting Stopped or a new Playing (which raises PlayCount).
+            if (args.event === 'stop' && restart)
+                return cleanup();
+            return request(host, 'POST', args.event === 'start' && restart ? '/Sessions/Playing/Progress' : endpoint, {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
-                PositionTicks: tickInteger(args.positionTicks), IsPaused: Boolean(args.paused),
+                PositionTicks: position, IsPaused: Boolean(args.paused),
                 IsMuted: Boolean(args.muted), VolumeLevel: args.volume, PlaybackRate: args.rate || 1,
                 PlayMethod: args.playMethod, AudioStreamIndex: index(args.audioStreamIndex),
                 SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
