@@ -96,18 +96,28 @@ function variant(raw) {
     };
 }
 
+const containerTypes = new Set(['Series', 'Season', 'BoxSet', 'Playlist']);
+
 export function item(raw, features = {}) {
     const key = itemId(raw && raw.Id);
     if (!key)
         throw new Error('missing_id');
     const user = raw.UserData || {};
     const images = raw.ImageTags || {};
+    const type = text(raw.Type) || 'Folder';
+    const container = containerTypes.has(type);
+    const countable = metric(raw.RecursiveItemCount) > 0;
     const result = {
-        id: key, title: text(raw.Name), sortName: text(raw.SortName), type: text(raw.Type) || 'Folder',
+        id: key, title: text(raw.Name), sortName: text(raw.SortName), type: type,
         entryId: id(raw.PlaylistItemId),
         overview: raw.Overview || '', year: raw.ProductionYear || 0,
         runtimeTicks: ticks(raw.RunTimeTicks), resumeTicks: ticks(user.PlaybackPositionTicks),
-        favorite: user.IsFavorite === true, played: user.Played === true, playCount: metric(user.PlayCount),
+        favorite: user.IsFavorite === true,
+        // Empty containers (zero countable episodes) must not show a watched mark or a 0 count.
+        played: container ? countable && user.Played === true : user.Played === true,
+        unplayedCount: container && countable && Number.isSafeInteger(user.UnplayedItemCount)
+            && user.UnplayedItemCount >= 0 ? user.UnplayedItemCount : undefined,
+        playCount: metric(user.PlayCount),
         datePlayed: user.LastPlayedDate || '', dateCreated: raw.DateCreated || '',
         dateUpdated: raw.DateLastContentAdded || '', premiereDate: raw.PremiereDate || '', endDate: raw.EndDate || '',
         status: raw.Status || '', childCount: raw.ChildCount || raw.RecursiveItemCount || 0,
