@@ -96,6 +96,14 @@ export function catalogueContracts() {
                 return response({});
             }
             if (path === '/Users/u/Items') {
+                if (query.SearchTerm === 'Pilot & +#') {
+                    if (query.IncludeItemTypes === 'Program')
+                        return response({ Items: [{ Id: 'guide', Type: 'Program' }] });
+                    if (query.IncludeItemTypes === 'Series')
+                        return response({ Items: [{ Id: 'show', Type: 'Series' }] });
+                    check(query.ExcludeItemTypes === 'Episode,Program' && !query.IncludeItemTypes, 'exclude only requested types');
+                    return response({ Items: Array.from({ length: 80 }, (_, i) => ({ Id: 'film' + i, Type: 'Movie' })) });
+                }
                 if (query.SearchTerm === 'typed') {
                     const first = Number(query.StartIndex) || 0;
                     const pool = query.IncludeItemTypes === 'Episode'
@@ -157,18 +165,16 @@ export function catalogueContracts() {
             && search.exhausted && search.cursor === null, 'search prioritizes series and deduplicates bounded union');
         check(source.describe().capabilities.searchItemTypes === true
             && !legacy.describe().capabilities.searchItemTypes, 'searchItemTypes is offered only when host declares it');
-        const beforeTyped = calls.length;
-        return Promise.all([
-            source.search({ query: 'typed', limit: 2, includeItemTypes: ['Movie', 'Series'] }, host),
-            source.search({ query: 'typed', limit: 2, includeItemTypes: ['Episode'] }, host)
-        ]).then(([other, episodes]) => {
-            check(calls.length - beforeTyped === 2 && other.items.map(row => row.id).join(',') === 'film-1' && other.exhausted
-                && episodes.items.map(row => row.id).join(',') === 'ep-1,ep-2' && !episodes.exhausted && episodes.cursor === '2',
-                'typed search forwards IncludeItemTypes and paginates with cursor');
-            return source.search({ query: 'typed', limit: 2, cursor: episodes.cursor, includeItemTypes: ['Episode'] }, host);
-        }).then(page2 => {
-            check(page2.items.map(row => row.id).join(',') === 'ep-3' && page2.exhausted && page2.cursor === null,
-                'typed search continues from cursor to exhaustion');
+        return source.search({ query: 'Pilot & +#', limit: 80, excludeItemTypes: ['Episode', 'TvProgram'] }, host)
+        .then(other => {
+            check(other.items.length === 80 && other.items[0].id === 'show' && other.moreItemTypes.join(',') === 'Movie', 'series remains visible ahead of 80 films');
+            return source.search({ query: 'Pilot & +#', limit: 301, includeItemTypes: ['TvProgram'] }, host);
+        }).then(guide => {
+            check(guide.items[0].type === 'TvProgram' && guide.items[0].id === 'guide', 'programme translated both ways');
+            return source.search({ query: 'typed', limit: 301, includeItemTypes: ['Episode'] }, host);
+        }).then(episodes => {
+            check(episodes.items.map(row => row.id).join(',') === 'ep-1,ep-2,ep-3' && episodes.exhausted,
+                'larger search returns a single bounded answer');
             const beforeEmpty = calls.length;
             return source.search({ query: 'typed', limit: 2, includeItemTypes: [] }, host).then(empty => {
                 check(empty.items.length === 0 && empty.exhausted && calls.length === beforeEmpty,

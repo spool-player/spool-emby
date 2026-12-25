@@ -167,33 +167,38 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         queueFields: queueFields,
         nextMediaType: nextMediaType,
         search: (args, host) => {
-            const limit = boundedLimit(args, 100);
-            const parameters = { SearchTerm: args.query, Recursive: true };
+            const limit = boundedLimit(args, 301);
+            const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };
+            const wire = types => types.filter(type => typeof type === 'string' && /^[A-Za-z0-9]+$/.test(type))
+                .map(type => type === 'TvProgram' ? 'Program' : type).join(',');
             if (Array.isArray(args.includeItemTypes)) {
-                const types = args.includeItemTypes
-                    .filter(type => typeof type === 'string' && /^[A-Za-z0-9]+$/.test(type));
-                if (types.length === 0)
-                    return Promise.resolve({ items: [], cursor: null, total: 0, exhausted: true });
-                return list(host, userPath('/Items'), args, Object.assign({}, parameters, { IncludeItemTypes: types.join(',') }));
+                parameters.IncludeItemTypes = wire(args.includeItemTypes);
+                if (!parameters.IncludeItemTypes)
+                    return Promise.resolve({ items: [], cursor: null, exhausted: true });
             }
-            parameters.EnableTotalRecordCount = false;
-            return Promise.all([
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, { IncludeItemTypes: 'Series' })),
-                list(host, userPath('/Items'), { limit: limit }, Object.assign({}, parameters, {
-                    IncludeItemTypes: 'Movie,Series,Episode,MusicVideo,Video,Audio,MusicAlbum,MusicArtist,Book,AudioBook,BoxSet,Playlist,Season,Folder,Person,Trailer'
-                }))
-            ]).then(results => {
+            if (Array.isArray(args.excludeItemTypes))
+                parameters.ExcludeItemTypes = wire(args.excludeItemTypes);
+            else if (!parameters.IncludeItemTypes)
+                parameters.IncludeItemTypes = 'Movie,Series,Episode,MusicVideo,Video,Audio,MusicAlbum,MusicArtist,Book,AudioBook,BoxSet,Playlist,Season,Folder,Person,Trailer';
+            const queries = [];
+            // The mixed answer can fill with films before the first matching series.
+            if (!Array.isArray(args.includeItemTypes) && !(args.excludeItemTypes || []).includes('Series'))
+                queries.push(Object.assign({}, parameters, { IncludeItemTypes: 'Series' }));
+            queries.push(parameters);
+            return Promise.all(queries.map(query => list(host, userPath('/Items'), { limit: limit }, query))).then(results => {
                 const seen = new Set();
+                const more = new Set();
                 const items = [];
                 for (const result of results) {
                     for (const row of result.items) {
-                        if (!seen.has(row.id) && items.length < limit) {
-                            seen.add(row.id);
-                            items.push(row);
-                        }
+                        if (seen.has(row.id)) continue;
+                        seen.add(row.id);
+                        if (items.length < limit) items.push(row);
+                        else more.add(row.type);
+                        if (!result.exhausted) more.add(row.type);
                     }
                 }
-                return { items: items, cursor: null, exhausted: true };
+                return { items: items, moreItemTypes: Array.from(more), cursor: null, exhausted: true };
             });
         },
         suggestions: (args, host) => {

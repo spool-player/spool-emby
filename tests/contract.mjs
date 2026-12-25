@@ -715,9 +715,9 @@ export function run() {
                 stopSocket();
             });
         }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
-        .then(metadataContracts).then(previewContracts).then(downloadContracts).then(catalogueContracts)
+        .then(metadataContracts).then(previewContracts).then(downloadContracts)
         .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
-        .then(liveTvContracts).then(relatedMediaContracts);
+        .then(liveTvContracts).then(relatedMediaContracts).then(catalogueContracts);
 }
 
 function qualityContract() {
