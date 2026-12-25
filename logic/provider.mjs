@@ -137,6 +137,24 @@ export function createSource(configuration, sourceHost) {
     const token = configuration.token || '';
     const userId = configuration.userId || '';
     const sessions = new Map();
+    const progressEvents = {
+        tick: 'TimeUpdate', pause: 'Pause', unpause: 'Unpause', seek: 'TimeUpdate',
+        volume: 'VolumeChange', rate: 'PlaybackRateChange', quality: 'QualityChange',
+        buffering: 'TimeUpdate', background: 'TimeUpdate', queue: 'StateChange'
+    };
+    let lastTracks = null;
+    function progressEventName(args) {
+        if (args.event === 'start' && args.transition === 'restart')
+            return 'QualityChange';
+        if (args.event !== 'progress' || args.reason === undefined)
+            return undefined;
+        if (args.reason === 'track') {
+            const same = lastTracks && lastTracks.sessionId === args.playSessionId;
+            return same && lastTracks.subtitle !== args.subtitleStreamIndex && lastTracks.audio === args.audioStreamIndex
+                ? 'SubtitleTrackChange' : 'AudioTrackChange';
+        }
+        return Object.prototype.hasOwnProperty.call(progressEvents, args.reason) ? progressEvents[args.reason] : 'TimeUpdate';
+    }
     const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "lanProbe", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
     const capabilities = {};
     for (const id of declared) {
@@ -604,6 +622,9 @@ export function createSource(configuration, sourceHost) {
             // transcode without posting Stopped or a new Playing (which raises PlayCount).
             if (args.event === 'stop' && restart)
                 return cleanup();
+            const eventName = progressEventName(args);
+            lastTracks = args.event === 'stop' ? null
+                : { sessionId: args.playSessionId, audio: args.audioStreamIndex, subtitle: args.subtitleStreamIndex };
             return request(host, 'POST', args.event === 'start' && restart ? '/Sessions/Playing/Progress' : endpoint, {}, Object.assign({
                 ItemId: args.itemId, MediaSourceId: args.variantId, PlaySessionId: args.playSessionId,
                 PositionTicks: position, IsPaused: Boolean(args.paused),
@@ -612,6 +633,8 @@ export function createSource(configuration, sourceHost) {
                 SubtitleStreamIndex: args.subtitleStreamIndex === -1 ? -1 : index(args.subtitleStreamIndex),
                 CanSeek: !live, Failed: Boolean(args.failed)
             }, live && session.liveStreamId ? { LiveStreamId: session.liveStreamId } : {},
+            eventName ? { EventName: eventName } : {},
+            args.event === 'stop' && args.transition === 'advance' ? { NextMediaType: catalogue.nextMediaType(args) } : {},
             // The host's repeat and shuffle, which Emby keeps as the session's PlayState.
             repeatModes.includes(args.repeatMode) && args.event !== 'stop'
                 ? { RepeatMode: args.repeatMode, Shuffle: args.shuffled === true } : {},

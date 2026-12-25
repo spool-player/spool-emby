@@ -370,6 +370,41 @@ function watchStateContracts() {
         }).then(() => {
             check(fixture.calls[0].path === '/Sessions/Playing/Stopped',
                 'unknown transition words behave as absent');
+            // Point 2: EventName from reason (omitted when reason is absent) and NextMediaType on advance.
+            fixture.calls.length = 0;
+            return source.report(Object.assign({}, base, { event: 'start', transition: 'restart', playSessionId: 's2' }), fixture.host)
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'pause', paused: true,
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'unpause', paused: false,
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'seek',
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'volume', volume: 50,
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'rate', rate: 1.5,
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'track',
+                    subtitleStreamIndex: 2, playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'track',
+                    audioStreamIndex: 2, subtitleStreamIndex: 2, playSessionId: 's2' }), fixture.host))
+                .then(() => source.report(Object.assign({}, base, { event: 'progress', reason: 'future_word',
+                    playSessionId: 's2' }), fixture.host))
+                .then(() => {
+                    check(fixture.calls.map(c => c.body.EventName).join(',')
+                        === 'QualityChange,Pause,Unpause,TimeUpdate,VolumeChange,PlaybackRateChange,SubtitleTrackChange,AudioTrackChange,TimeUpdate',
+                        'Emby maps restart and report reasons to valid ProgressEvent names');
+                    fixture.calls.length = 0;
+                    const queued = account('ua', 'token', { playbackQueueReporting: true });
+                    const queue = { revision: 'r1', items: [
+                        { itemId: 'film', mediaType: 'video', entryId: 'e0' },
+                        { itemId: 'song', mediaType: 'audio', entryId: 'e1' }
+                    ] };
+                    return queued.report(Object.assign({ event: 'start', queue: queue, queueIndex: 0 }, base), fixture.host)
+                        .then(() => queued.report(Object.assign({ event: 'stop', transition: 'advance' }, base), fixture.host))
+                        .then(() => check(fixture.calls[1].path === '/Sessions/Playing/Stopped'
+                            && fixture.calls[1].body.NextMediaType === 'Audio',
+                            'Emby advance stop derives NextMediaType from the next queue item'));
+                });
         });
 }
 

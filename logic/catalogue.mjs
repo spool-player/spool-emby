@@ -12,6 +12,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
     let policy = null;
     let policyGeneration = 0;
     let queue = null;
+    let queueIndex = undefined;
     function invalidate() {
         policy = null;
         ++policyGeneration;
@@ -135,15 +136,23 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
                         throw new Error('invalid_queue');
                     return Object.freeze({ Id: row.itemId, PlaylistItemId: row.entryId });
                 });
-                pending = Object.freeze({ revision: snapshot.revision, items: Object.freeze(items) });
+                pending = Object.freeze({ revision: snapshot.revision, items: Object.freeze(items),
+                    mediaTypes: Object.freeze(snapshot.items.map(row => row.mediaType)) });
             }
         }
         if (args.queueIndex !== undefined && (!Number.isInteger(args.queueIndex) || args.queueIndex < 0
             || (pending && args.queueIndex >= pending.items.length)))
             throw new Error('invalid_queue');
         queue = pending;
+        if (args.queueIndex !== undefined)
+            queueIndex = args.queueIndex;
         return queue ? { NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
             PlaylistLength: queue.items.length } : {};
+    }
+    function nextMediaType(args) {
+        const index = Number.isInteger(args.queueIndex) ? args.queueIndex : queueIndex;
+        const next = queue && Number.isInteger(index) ? (queue.mediaTypes[index + 1] || queue.mediaTypes[index]) : undefined;
+        return next === 'audio' ? 'Audio' : 'Video';
     }
     function boundedLimit(args, maximum) {
         return Math.min(maximum, Math.max(1, Number.isInteger(args.limit) ? args.limit : maximum));
@@ -152,6 +161,7 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         invalidate: invalidate,
         authorizeAction: authorizeAction,
         queueFields: queueFields,
+        nextMediaType: nextMediaType,
         search: (args, host) => {
             const limit = boundedLimit(args, 100);
             const parameters = { SearchTerm: args.query, Recursive: true, EnableTotalRecordCount: false };
