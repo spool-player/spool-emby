@@ -331,6 +331,7 @@ function* malformedSocketEvents() {
     message('Playstate', { Command: 'constructor' });
     message('GeneralCommand', { Name: 'SetAudioStreamIndex', Arguments: { Index: null } });
     message('GeneralCommand', { Name: 'SetSubtitleStreamIndex', Arguments: { Index: '-1' } });
+    message('UserDataChanged', { UserId: 'other-user', UserDataList: [{ ItemId: 'ignored' }] });
     message('UserDataChanged', { UserDataList: [null, { ItemId: 0 }] });
     check(f.events.length === 3 && f.events[0][0] === 'remoteChanged' && f.events[1][1].index === -1
         && f.events[2][1].itemId === '0', 'malformed remote messages neither crash nor emit a command');

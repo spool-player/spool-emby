@@ -341,7 +341,7 @@ export function createSource(configuration, sourceHost) {
         disconnect = connect(sourceHost, socketUrl, headers(true), () => {
             catalogue.invalidate();
             refreshLiveTv();
-        }, capabilities['remoteTargets'] === true);
+        }, capabilities['remoteTargets'] === true, userId);
         // Tell the server what this client can be asked to do.
         http(sourceHost, server + '/emby/Sessions/Capabilities/Full', {
             method: 'POST', headers: headers(true),

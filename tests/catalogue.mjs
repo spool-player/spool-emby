@@ -228,13 +228,15 @@ export function catalogueContracts() {
             return source.report({ event: 'progress', itemId: 'film', positionTicks: '0', queueIndex: 1 }, host);
         }).then(() => {
             check(reports[1].NowPlayingQueue.map(row => row.Id).join(',') === 'film,film'
-                && reports[1].NowPlayingQueue[1].PlaylistItemId === 'second/opaque' && reports[1].PlaylistIndex === 1,
-                'progress reuses an immutable queue with duplicate occurrence identity');
+                && reports[1].NowPlayingQueue[1].PlaylistItemId === 'second/opaque' && reports[1].PlaylistIndex === 1
+                && reports[1].PlaylistItemId === 'second/opaque',
+                'progress reuses an immutable queue with duplicate occurrence identity and current PlaylistItemId');
             return source.report({ event: 'progress', itemId: 'other', positionTicks: '0', queueIndex: 0,
                 queue: { revision: 'revision-b', items: [{ itemId: 'other', mediaType: 'audio' }] } }, host);
         }).then(() => {
-            check(reports[2].NowPlayingQueue.length === 1 && reports[2].NowPlayingQueue[0].Id === 'other',
-                'new membership revision replaces the source snapshot');
+            check(reports[2].NowPlayingQueue.length === 1 && reports[2].NowPlayingQueue[0].Id === 'other'
+                && reports[2].PlaylistItemId === undefined,
+                'new membership revision replaces the source snapshot and omits absent PlaylistItemId');
             return source.report({ event: 'stop', itemId: 'other', positionTicks: '0' }, host);
         }).then(() => {
             check(reports[3].NowPlayingQueue === undefined && reports[3].PlaylistIndex === undefined,

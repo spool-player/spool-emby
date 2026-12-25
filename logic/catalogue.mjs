@@ -146,8 +146,12 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
         queue = pending;
         if (args.queueIndex !== undefined)
             queueIndex = args.queueIndex;
-        return queue ? { NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
-            PlaylistLength: queue.items.length } : {};
+        if (!queue)
+            return {};
+        const entryId = args.queueIndex !== undefined && queue.items[args.queueIndex]
+            ? queue.items[args.queueIndex].PlaylistItemId : undefined;
+        return Object.assign({ NowPlayingQueue: queue.items, PlaylistIndex: args.queueIndex,
+            PlaylistLength: queue.items.length }, entryId !== undefined ? { PlaylistItemId: entryId } : {});
     }
     function nextMediaType(args) {
         const index = Number.isInteger(args.queueIndex) ? args.queueIndex : queueIndex;

@@ -648,6 +648,13 @@ export function run() {
             translate({ MessageType: 'GeneralCommand', Data: { Name: 'Unknown' } }, emit);
             translate({ MessageType: 'Play', Data: { ItemIds: [7], PlayCommand: 'PlayNext' } }, emit);
             translate({ MessageType: 'UserDataChanged', Data: { UserDataList: [{ ItemId: 'film' }] } }, emit);
+            translate({ MessageType: 'UserDataChanged', Data: { UserId: 'other-user',
+                UserDataList: [{ ItemId: 'ignored' }] } }, emit, 'ua');
+            translate({ MessageType: 'UserDataChanged', Data: { UserId: 'UA',
+                UserDataList: [{ ItemId: 'mine' }] } }, emit, 'ua');
+            check(events.length === 5 && events[3][1].itemId === 'film' && events[4][1].itemId === 'mine',
+                'UserDataChanged filters by the signed-in user when UserId is present');
+            events.pop();
             translate({ MessageType: 'LibraryChanged', Data: {} }, emit);
             check(events.length === 5, 'unknown commands are dropped');
             check(events[0][1].command === 'seek' && events[0][1].positionTicks === '7', 'remote seek');

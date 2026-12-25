@@ -79,7 +79,9 @@ function remoteGeneral(name, args) {
     }
 }
 
-export function translate(message, emit) {
+const sameUser = (left, right) => left.replace(/-/g, '').toLowerCase() === right.replace(/-/g, '').toLowerCase();
+
+export function translate(message, emit, userId = '') {
     if (!object(message))
         return;
     const data = message.Data || {};
@@ -108,6 +110,9 @@ export function translate(message, emit) {
         emit('changed', {});
         break;
     case 'UserDataChanged':
+        if (userId && data.UserId !== undefined && data.UserId !== null
+            && (!itemId(data.UserId) || !sameUser(itemId(data.UserId), userId)))
+            break;
         for (const entry of records(data.UserDataList))
             if (itemId(entry.ItemId))
                 emit('changed', { itemId: itemId(entry.ItemId) });
@@ -117,7 +122,7 @@ export function translate(message, emit) {
 
 // Opens the socket, keeps it alive and reopens it after a drop, backing off
 // up to a minute. Returns a function that closes it for good.
-export function connect(host, url, headers, invalidatePolicy, outboundEnabled = false) {
+export function connect(host, url, headers, invalidatePolicy, outboundEnabled = false, userId = '') {
     let socket = null;
     let stopped = false;
     let connected = false;
@@ -182,7 +187,7 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
                 send({ MessageType: 'KeepAlive' });
                 ping(++pings);
             } else {
-                translate(message, host.emit);
+                translate(message, host.emit, userId);
             }
         };
         socket.onclose = () => {
