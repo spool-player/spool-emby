@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 import { createSource } from '../logic/provider.mjs';
 
-const capabilities = { 'suggestions': true, 'itemActions': true,
+const capabilities = { 'search': true, 'searchItemTypes': true, 'suggestions': true, 'itemActions': true,
     'collectionEditing': true, 'playbackQueueReporting': true };
 function check(value, message) {
     if (!value)
@@ -96,6 +96,13 @@ export function catalogueContracts() {
                 return response({});
             }
             if (path === '/Users/u/Items') {
+                if (query.SearchTerm === 'typed') {
+                    const first = Number(query.StartIndex) || 0;
+                    const pool = query.IncludeItemTypes === 'Episode'
+                        ? [{ Id: 'ep-1', Type: 'Episode' }, { Id: 'ep-2', Type: 'Episode' }, { Id: 'ep-3', Type: 'Episode' }]
+                        : [{ Id: 'film-1', Type: 'Movie' }];
+                    return response({ Items: pool.slice(first, first + Number(query.Limit)), TotalRecordCount: pool.length });
+                }
                 if (query.SearchTerm) {
                     return new Promise(resolve => {
                         searchPending.push({ query: query, resolve: resolve });
@@ -148,8 +155,28 @@ export function catalogueContracts() {
     return source.search({ query: 'query', limit: 3 }, host).then(search => {
         check(search.items.map(row => row.id).join(',') === 'series,second-series,film'
             && search.exhausted && search.cursor === null, 'search prioritizes series and deduplicates bounded union');
-        return source.suggestions({ limit: 100 }, host);
-    }).then(suggestions => {
+        check(source.describe().capabilities.searchItemTypes === true
+            && !legacy.describe().capabilities.searchItemTypes, 'searchItemTypes is offered only when host declares it');
+        const beforeTyped = calls.length;
+        return Promise.all([
+            source.search({ query: 'typed', limit: 2, includeItemTypes: ['Movie', 'Series'] }, host),
+            source.search({ query: 'typed', limit: 2, includeItemTypes: ['Episode'] }, host)
+        ]).then(([other, episodes]) => {
+            check(calls.length - beforeTyped === 2 && other.items.map(row => row.id).join(',') === 'film-1' && other.exhausted
+                && episodes.items.map(row => row.id).join(',') === 'ep-1,ep-2' && !episodes.exhausted && episodes.cursor === '2',
+                'typed search forwards IncludeItemTypes and paginates with cursor');
+            return source.search({ query: 'typed', limit: 2, cursor: episodes.cursor, includeItemTypes: ['Episode'] }, host);
+        }).then(page2 => {
+            check(page2.items.map(row => row.id).join(',') === 'ep-3' && page2.exhausted && page2.cursor === null,
+                'typed search continues from cursor to exhaustion');
+            const beforeEmpty = calls.length;
+            return source.search({ query: 'typed', limit: 2, includeItemTypes: [] }, host).then(empty => {
+                check(empty.items.length === 0 && empty.exhausted && calls.length === beforeEmpty,
+                    'empty includeItemTypes answers without HTTP');
+            });
+        });
+    }).then(() => source.suggestions({ limit: 100 }, host))
+    .then(suggestions => {
         check(suggestions.items.length === 60 && suggestions.exhausted && suggestions.cursor === null,
             'suggestions cap at sixty and are a complete top-N set');
         return source.suggestions({ limit: 2 }, host);

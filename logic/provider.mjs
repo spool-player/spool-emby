@@ -155,7 +155,7 @@ export function createSource(configuration, sourceHost) {
         }
         return Object.prototype.hasOwnProperty.call(progressEvents, args.reason) ? progressEvents[args.reason] : 'TimeUpdate';
     }
-    const declared = ["search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "lanProbe", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
+    const declared = ["search", "searchItemTypes", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery", "remoteControl", "downloads", "downloadTranscode", "artworkOwners", "speedTest", "lanProbe", "suggestions", "itemActions", "collectionEditing", "playbackQueueReporting", "playbackPreferences", "settingsStorage", "remoteTargets", "liveTv"];
     const capabilities = {};
     for (const id of declared) {
         if (sourceHost.capabilities && sourceHost.capabilities[id] === true)

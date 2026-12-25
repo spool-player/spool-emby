@@ -31,6 +31,9 @@
     "remoteTargets",
     "liveTv"
   ],
+  "optionalCapabilities": [
+    "searchItemTypes"
+  ],
   "origins": [
     "https://connect.emby.media"
   ],
