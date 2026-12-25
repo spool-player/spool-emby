@@ -118,7 +118,7 @@ export function item(raw, features = {}) {
         unplayedCount: container && countable && Number.isSafeInteger(user.UnplayedItemCount)
             && user.UnplayedItemCount >= 0 ? user.UnplayedItemCount : undefined,
         playCount: metric(user.PlayCount),
-        datePlayed: user.LastPlayedDate || '', dateCreated: raw.DateCreated || '',
+        datePlayed: text(user.LastPlayedDate), dateCreated: raw.DateCreated || '',
         dateUpdated: raw.DateLastContentAdded || '', premiereDate: raw.PremiereDate || '', endDate: raw.EndDate || '',
         status: raw.Status || '', childCount: raw.ChildCount || raw.RecursiveItemCount || 0,
         virtual: raw.LocationType === 'Virtual',

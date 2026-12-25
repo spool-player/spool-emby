@@ -316,10 +316,14 @@ function containerWatchedContracts() {
             'malformed or missing UnplayedItemCount is omitted while valid played survives');
     }
     for (const type of ['Movie', 'Episode']) {
-        const leaf = item({ Id: 'l-' + type, Type: type, UserData: { Played: true, UnplayedItemCount: 0 } });
-        check(leaf.played && leaf.unplayedCount === undefined,
-            type + ' keeps played flag without RecursiveItemCount and never emits unplayedCount');
+        const leaf = item({ Id: 'l-' + type, Type: type, UserData: { Played: true, UnplayedItemCount: 0,
+            LastPlayedDate: '2026-01-01T12:00:00.1234567Z' } });
+        check(leaf.played && leaf.unplayedCount === undefined && leaf.datePlayed === '2026-01-01T12:00:00.1234567Z',
+            type + ' keeps played flag, datePlayed and never emits unplayedCount');
     }
+    check(item({ Id: 'd1', Type: 'Movie', UserData: { LastPlayedDate: 42 } }).datePlayed === ''
+        && item({ Id: 'd2', Type: 'Movie' }).datePlayed === '',
+        'missing or non-string LastPlayedDate maps to empty datePlayed');
 }
 
 function watchStateContracts() {
