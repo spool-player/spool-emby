@@ -4,6 +4,7 @@
   spool-provider.py build DIR [--output FILE]     deterministic package from a provider checkout
   spool-provider.py validate FILE                 the same checks Spool runs before installing
   spool-provider.py feed FILE --url URL           the store/feed entry for a published package
+        [--notes TEXT]                            ... with one plain sentence about what changed
 
 A package holds manifest.json, LICENSE/NOTICE, the icon, and the logic/, ui/ and
 assets/ directories. Nothing in it is executed by these checks.
@@ -38,10 +39,12 @@ CAPABILITIES = {"search", "userState", "reporting", "segments", "streamQuality",
                 "artworkOwners", "suggestions", "playbackPreferences", "settingsStorage", "itemActions",
                 "collectionEditing", "playbackQueueReporting", "remoteTargets", "httpMetadata",
                 "originGrants", "lanProbe", "accountActivation", "liveTv"}
+MAX_OPTIONAL_CAPABILITIES = 64
 UI_ROLES = {"login", "settings", "picker"}
 ROOTS = ("manifest.json", "LICENSE", "NOTICE", "logic", "ui", "assets")
 NATIVE_MAGIC = (b"\x7fELF", b"MZ", b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\0asm")
 ID = re.compile(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+")
+CAPABILITY = re.compile(r"[a-z][A-Za-z0-9]{0,47}")
 VERSION = re.compile(r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?")
 
 
@@ -109,6 +112,16 @@ def validate(files: dict[str, bytes]) -> dict:
     for capability in capabilities:
         if not isinstance(capability, str) or capability not in CAPABILITIES:
             fail("manifest.capabilities must contain only known capability names")
+        if capability in declared:
+            fail(f"duplicate capability: {capability}")
+        declared.add(capability)
+    # A name only a newer Spool knows is fine here: older hosts ignore it.
+    optional = manifest.get("optionalCapabilities", [])
+    if not isinstance(optional, list) or len(optional) > MAX_OPTIONAL_CAPABILITIES:
+        fail(f"manifest.optionalCapabilities must be an array of at most {MAX_OPTIONAL_CAPABILITIES} names")
+    for capability in optional:
+        if not isinstance(capability, str) or not CAPABILITY.fullmatch(capability):
+            fail("manifest.optionalCapabilities names must match [a-z][A-Za-z0-9]{0,47}")
         if capability in declared:
             fail(f"duplicate capability: {capability}")
         declared.add(capability)
@@ -244,13 +257,29 @@ def build(source: pathlib.Path, output: pathlib.Path | None) -> pathlib.Path:
     return output
 
 
-def feed(path: pathlib.Path, url: str) -> dict:
+MAX_NOTES = 300
+
+
+def release_notes(text: str) -> str:
+    """Spool shows notes verbatim, so they are plain text on one line."""
+    notes = text.strip()
+    # The app counts UTF-16 units, so a character outside the basic plane counts twice.
+    if not notes or len(notes.encode("utf-16-le")) // 2 > MAX_NOTES:
+        raise ValueError(f"--notes must be 1 to {MAX_NOTES} characters")
+    if any(ord(c) < 0x20 or 0x7f <= ord(c) < 0xa0 for c in notes) or "://" in notes:
+        raise ValueError("--notes must be one line of plain text without links")
+    return notes
+
+
+def feed(path: pathlib.Path, url: str, notes: str | None = None) -> dict:
     manifest, _ = read(path)
     with path.open("rb") as source:
         data = read_bounded(source, MAX_ARCHIVE, "archive")
     entry = {key: manifest[key] for key in ("format", "id", "name", "version", "summary", "publisher", "homepage")
              if manifest.get(key)}
     entry.update(url=url, size=len(data), sha256=hashlib.sha256(data).hexdigest())
+    if notes is not None:
+        entry["notes"] = release_notes(notes)
     return entry
 
 
@@ -260,6 +289,7 @@ def main() -> int:
     parser.add_argument("path", type=pathlib.Path)
     parser.add_argument("--output", type=pathlib.Path)
     parser.add_argument("--url")
+    parser.add_argument("--notes", help="feed: what changed, one plain sentence (at most 300 characters)")
     args = parser.parse_args()
     if args.command == "build":
         print(build(args.path, args.output))
@@ -269,7 +299,7 @@ def main() -> int:
     else:
         if not args.url:
             parser.error("feed needs --url, the address the package is downloaded from")
-        print(json.dumps(feed(args.path, args.url), indent=2))
+        print(json.dumps(feed(args.path, args.url, args.notes), indent=2))
     return 0
 
 
