@@ -99,10 +99,11 @@ export function catalogueContracts() {
                 if (query.SearchTerm === 'Pilot & +#') {
                     if (query.IncludeItemTypes === 'Program')
                         return response({ Items: [{ Id: 'guide', Type: 'Program' }] });
-                    if (query.IncludeItemTypes === 'Series')
-                        return response({ Items: [{ Id: 'show', Type: 'Series' }] });
-                    check(query.ExcludeItemTypes === 'Episode,Program' && !query.IncludeItemTypes, 'exclude only requested types');
-                    return response({ Items: Array.from({ length: 80 }, (_, i) => ({ Id: 'film' + i, Type: 'Movie' })) });
+                    const pool = Array.from({ length: 90 }, (_, i) => ({ Id: 'film' + i, Type: 'Movie' }))
+                        .concat([{ Id: 'album', Type: 'MusicAlbum' }, { Id: 'show', Type: 'Series' }, { Id: 'box', Type: 'BoxSet' }]);
+                    check(query.ExcludeItemTypes === 'Episode,Program', 'exclude only requested types');
+                    const matches = pool.filter(row => !query.IncludeItemTypes || query.IncludeItemTypes === row.Type);
+                    return response({ Items: matches.slice(0, Number(query.Limit)), TotalRecordCount: matches.length });
                 }
                 if (query.SearchTerm === 'typed') {
                     const first = Number(query.StartIndex) || 0;
@@ -165,9 +166,11 @@ export function catalogueContracts() {
             && search.exhausted && search.cursor === null, 'search prioritizes series and deduplicates bounded union');
         check(source.describe().capabilities.searchItemTypes === true
             && !legacy.describe().capabilities.searchItemTypes, 'searchItemTypes is offered only when host declares it');
-        return source.search({ query: 'Pilot & +#', limit: 80, excludeItemTypes: ['Episode', 'TvProgram'] }, host)
+        return source.search({ query: 'Pilot & +#', limit: 81, excludeItemTypes: ['Episode', 'TvProgram'] }, host)
         .then(other => {
-            check(other.items.length === 80 && other.items[0].id === 'show' && other.moreItemTypes.join(',') === 'Movie', 'series remains visible ahead of 80 films');
+            check(other.items.length === 81 && other.items[0].id === 'show' && other.items[80].type === 'Movie'
+                && Object.keys(other).sort().join(',') === 'cursor,exhausted,items',
+                'series survives 90 films and the extra match warns that albums and collections may be missing');
             return source.search({ query: 'Pilot & +#', limit: 301, includeItemTypes: ['TvProgram'] }, host);
         }).then(guide => {
             check(guide.items[0].type === 'TvProgram' && guide.items[0].id === 'guide', 'programme translated both ways');

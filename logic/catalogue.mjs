@@ -187,18 +187,16 @@ export function createCatalogue({ request, list, userPath, segment, capabilities
             queries.push(parameters);
             return Promise.all(queries.map(query => list(host, userPath('/Items'), { limit: limit }, query))).then(results => {
                 const seen = new Set();
-                const more = new Set();
                 const items = [];
                 for (const result of results) {
                     for (const row of result.items) {
                         if (seen.has(row.id)) continue;
                         seen.add(row.id);
-                        if (items.length < limit) items.push(row);
-                        else more.add(row.type);
-                        if (!result.exhausted) more.add(row.type);
+                        items.push(row);
+                        if (items.length === limit) return { items: items, cursor: null, exhausted: true };
                     }
                 }
-                return { items: items, moreItemTypes: Array.from(more), cursor: null, exhausted: true };
+                return { items: items, cursor: null, exhausted: true };
             });
         },
         suggestions: (args, host) => {
