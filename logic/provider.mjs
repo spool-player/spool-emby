@@ -327,16 +327,23 @@ export function createSource(configuration, sourceHost) {
         }, Promise.resolve());
     }
 
-    function burnedSubtitle(streams, parameters) {
-        if (!parameters) return undefined;
-        const indexes = parameters.filter(([key]) => key.toLowerCase() === 'subtitlestreamindex');
-        const methods = parameters.filter(([key]) => key.toLowerCase() === 'subtitlemethod');
-        if (indexes.length > 1 || methods.length > 1) return undefined;
-        if (indexes.length && indexes[0][1] === '-1') return -1;
-        if (methods.length && methods[0][1].toLowerCase() !== 'encode') return undefined;
-        const burned = streams.filter(track => track.Type === 'Subtitle' && track.DeliveryMethod === 'Encode'
-            && (!indexes.length || String(track.Index) === indexes[0][1]));
-        return burned.length === 1 ? burned[0].Index : undefined;
+    function sentTracks(streams, parameters) {
+        if (!parameters) return {};
+        const values = name => parameters.filter(([key]) => key.toLowerCase() === name).map(pair => pair[1]);
+        const index = values => values.length === 1 && /^\d+$/.test(values[0]) && Number(values[0]) <= 2147483647
+            ? Number(values[0]) : undefined;
+        const audio = index(values('audiostreamindex'));
+        const subtitles = values('subtitlestreamindex');
+        const methods = values('subtitlemethod');
+        if (subtitles.length > 1 || methods.length > 1) return { audio };
+        if (subtitles[0] === '-1') return { audio, subtitle: -1 };
+        const method = methods.length ? methods[0].toLowerCase() : '';
+        if (method && method !== 'encode' && method !== 'embed') return { audio };
+        if (subtitles.length) return { audio, subtitle: index(subtitles) };
+        // An Encode row can be the only evidence of a burn. Several possible burns are ambiguous.
+        const burned = streams.filter(track => track.Type === 'Subtitle' && track.DeliveryMethod === 'Encode');
+        if (!method && !burned.length && audio !== undefined) return { audio, subtitle: -1 };
+        return { audio, subtitle: method !== 'embed' && burned.length === 1 ? burned[0].Index : undefined };
     }
 
     function playbackTrack(track, source, key, method) {
@@ -628,11 +635,12 @@ export function createSource(configuration, sourceHost) {
                 const sameEdition = raw && (id(source.Id) === itemId(raw.Id)
                     || (rawSources.length === 1 && id(rawSources[0] && rawSources[0].Id) === id(source.Id)));
                 const streams = tracks(source.MediaStreams);
+                const sent = sentTracks(streams, chosen.parameters);
                 const result = Object.assign({ url: url, headers: { 'X-Emby-Token': token }, variantId: id(source.Id),
                     playSessionId: sessionId || '', playMethod: playMethod,
                     container: container(playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer),
                     streams: streams.map(track => playbackTrack(track, source, key, playMethod)),
-                    subtitleStreamIndex: burnedSubtitle(streams, chosen.parameters),
+                    audioStreamIndex: sent.audio, subtitleStreamIndex: sent.subtitle,
                     segments: live ? [] : segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
                         RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
                     trickplay: preview }, live ? { live: true } : playbackMetadata(source, playMethod === 'DirectPlay'

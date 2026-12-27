@@ -213,6 +213,7 @@ function* tracksChaptersAndPreviews() {
     const call = JSON.parse(f.calls.find(c => c.method === 'POST').args.body);
     check(call.SubtitleStreamIndex === -1 && call.AudioStreamIndex === 1
         && call.DeviceProfile.SubtitleProfiles.some(p => p.Format === 'srt' && p.Method === 'External')
+        && call.DeviceProfile.SubtitleProfiles.some(p => p.Format === 'dvbsub' && p.Method === 'Embed')
         && !call.DeviceProfile.SubtitleProfiles.some(p => p.Format === 'pgssub' && p.Method === 'External'),
         'explicit track choices and usable external subtitle profile are negotiated');
     const [video, audio, sidecar, unsafe, embedded, fallback] = result.streams;
@@ -242,10 +243,25 @@ function* tracksChaptersAndPreviews() {
     const burned = result.streams.find(track => track.index === 2);
     check(burned && !burned.external && !burned.url && result.subtitleStreamIndex === 2
         && !result.streams.find(track => track.index === 3).external, 'a burned subtitle retains its source index for Off');
+    edition.TranscodingUrl += '&AudioStreamIndex=7';
+    result = yield resolve(f, { audioStreamIndex: 1, subtitleStreamIndex: 3 });
+    const requested = JSON.parse(f.calls.filter(c => c.method === 'POST').pop().args.body);
+    check(requested.AudioStreamIndex === 1 && requested.SubtitleStreamIndex === 3
+        && result.audioStreamIndex === 7 && result.subtitleStreamIndex === 2,
+        'the delivered audio index must not hide the only burned subtitle');
     edition.MediaStreams[4].DeliveryMethod = 'Encode';
     check((yield resolve(f, { subtitleStreamIndex: 3 })).subtitleStreamIndex === undefined,
         'the request is not evidence of delivery');
-    edition.TranscodingUrl += '&SubtitleStreamIndex=2&SubtitleMethod=Encode';
+    edition.MediaStreams[3].DeliveryMethod = 'Embed';
+    edition.MediaStreams[4].DeliveryMethod = 'Embed';
+    check((yield resolve(f, { subtitleStreamIndex: 2 })).subtitleStreamIndex === -1,
+        'audio alone confirms Off when no subtitle is drawn');
+    edition.TranscodingUrl += '&SubtitleStreamIndex=3&SubtitleMethod=Embed';
+    check((yield resolve(f, { subtitleStreamIndex: -1 })).subtitleStreamIndex === 3,
+        'a negotiated embedded subtitle also has a delivered index');
+    edition.MediaStreams[3].DeliveryMethod = 'Encode';
+    edition.MediaStreams[4].DeliveryMethod = 'Encode';
+    edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264&SubtitleStreamIndex=2&SubtitleMethod=Encode';
     check((yield resolve(f, { subtitleStreamIndex: 3 })).subtitleStreamIndex === 2, 'negotiated burn wins over the requested track');
     edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264&SubtitleStreamIndex=-1';
     check((yield resolve(f, { subtitleStreamIndex: -1 })).subtitleStreamIndex === -1, 'explicit server Off wins');

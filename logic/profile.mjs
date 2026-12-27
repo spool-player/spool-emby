@@ -6,7 +6,7 @@ import { videoStreams } from './items.mjs';
 
 const hlsPreference = ['hevc', 'h264', 'av1', 'vp9'];
 const textSubtitles = ['srt', 'ass', 'ssa', 'vtt'];
-const subtitleFormats = textSubtitles.concat('pgssub', 'dvdsub');
+const subtitleFormats = textSubtitles.concat('pgssub', 'dvdsub', 'dvbsub');
 
 export function maxBitrate(context, inLocalNetwork) {
     return context.maxBitrate || (context.unlimitedLocalNetwork && inLocalNetwork ? 1000000000 : 0)
