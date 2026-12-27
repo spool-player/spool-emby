@@ -244,7 +244,7 @@ export function createSource(configuration, sourceHost) {
             const mapped = page(result, first, limit);
             if (positional)
                 mapped.seekable = Array.isArray(result.Items) && mapped.total !== null && mapped.items.length === rows(result).length
-                    && (mapped.items.length > 0 || first >= mapped.total);
+                    && mapped.items.length === Math.min(limit, Math.max(0, mapped.total - first));
             return mapped;
         });
     }

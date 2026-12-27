@@ -75,6 +75,8 @@ function* malformedPages() {
         check(page.items.length === 1 && page.items[0].id === '0', 'numeric zero remains an ID');
     }
     listing = { Items: [{ Id: 'film' }], TotalRecordCount: 5 };
+    const short = yield f.source.browse({ limit: 3 }, f.host);
+    check(!short.seekable && short.cursor === '1' && short.total === 5, 'short nonterminal page needs continuation');
     const healthy = yield f.source.browse({ limit: 1, offset: 2 }, f.host);
     check(healthy.seekable && healthy.cursor === '3' && healthy.total === 5, 'credible dense page remains seekable');
     listing = { Items: [], TotalRecordCount: 5 };
