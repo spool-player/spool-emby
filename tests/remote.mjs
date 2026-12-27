@@ -150,7 +150,13 @@ export function remoteContracts(emby = false) {
         check(result.targets.length === 1 && result.targets[0].id === 'target', 'exclude self and the other service capability shape');
         check(result.targets[0].queueEditing === 'replace' && result.targets[0].customControls, 'replacement editing and advanced navigation offered');
         before = mutationCalls().length;
-        return source.remoteConnect({ targetId: 'target' }, host);
+        // The first operation disappears during hydration. A later poll must still load the tracks.
+        const abandoned = Object.assign({}, host, { http: (url, options) =>
+            url.includes('/Items/film') ? new Promise(() => {}) : host.http(url, options) });
+        source.remoteConnect({ targetId: 'target' }, abandoned);
+        const settle = () => Array.from({ length: 50 }).reduce(p => p.then(() => {}), Promise.resolve());
+        return settle().then(() => Promise.race([source.remoteConnect({ targetId: 'target' }, host),
+            settle().then(() => { throw new Error('cancelled remote metadata blocked the next poll'); })]));
     }).then(state => {
         check(mutationCalls().length === before, 'selection never starts or transfers media');
         check(state.state === 'paused' && state.positionTicks === '9007199254740993', 'snapshot preserves known exact position');

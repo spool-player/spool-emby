@@ -170,7 +170,7 @@ export function createSource(configuration, sourceHost) {
 
     const catalogue = createCatalogue({ request, list, userPath, segment, capabilities, userId, emby: true });
     const settings = createSettings({ request, userPath, capabilities, userId, emby: true });
-    const remote = createRemote({ request, item, userPath, userId, device, capabilities, server, emby: true,
+    const remote = createRemote({ request, item, userPath, userId, device, capabilities, server, sourceHost, emby: true,
         trickplay, previewHeaders: () => ({ 'X-Emby-Token': token }), emit: sourceHost.emit });
     const connectLogin = createConnect(device, normalizeServer, headers, info);
     const streamUrl = value => mediaUrl(server, value);

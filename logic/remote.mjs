@@ -173,10 +173,12 @@ export function createRemote(options) {
         const key = JSON.stringify([itemId(media.Id), identity((raw.PlayState || {}).MediaSourceId), videoPreviews !== false]);
         let cached = mediaCache.get(id);
         if (!cached || cached.key !== key) {
-            const details = request(host, 'GET', userPath('/Items/') + encodeURIComponent(media.Id),
+            // A closed remote panel cancels its own poll, not the next poll's metadata.
+            const network = options.sourceHost.http ? options.sourceHost : host;
+            const details = request(network, 'GET', userPath('/Items/') + encodeURIComponent(media.Id),
                 { Fields: 'MediaSources' }).then(details => String(details.Id) === String(media.Id) ? details : {}, () => ({}));
             const thumbnails = videoPreviews === false ? Promise.resolve(null)
-                : request(host, 'GET', '/Items/' + encodeURIComponent(media.Id) + '/ThumbnailSet', { Width: 320 })
+                : request(network, 'GET', '/Items/' + encodeURIComponent(media.Id) + '/ThumbnailSet', { Width: 320 })
                     .then(value => value, () => null);
             cached = { key: key, pending: Promise.all([details, thumbnails]).then(([details, thumbnails]) => ({
                 media: details, preview: videoPreviews === false ? undefined
