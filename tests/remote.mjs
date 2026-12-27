@@ -39,7 +39,7 @@ export function remoteContracts(emby = false) {
     let pending = null;
     let confirmationReads = 0;
     let queueReads = 0;
-    let metadataReads = 0;
+    let metadataReads = 0, failDetails = false;
     let replacementCount = 0;
     let mediaSourceId = 'variant';
     const metadata = id => ({ Id: id, Name: id === 'film' ? 'A film' : id, Type: 'Movie',
@@ -105,6 +105,7 @@ export function remoteContracts(emby = false) {
                 ++metadataReads;
                 return response({ Items: ids.slice().reverse().map(metadata) });
             }
+            if (path.indexOf('/Users/u/Items/') === 0 && failDetails) return Promise.reject(new Error('network_error'));
             if (path.indexOf('/Users/u/Items/') === 0)
                 return response(metadata(decodeURIComponent(path.slice('/Users/u/Items/'.length))));
             if (/^\/Items\/[^/]+\/ThumbnailSet$/.test(path)) {
@@ -169,7 +170,12 @@ export function remoteContracts(emby = false) {
             && state.preview.headers['X-Emby-Token'] === 'account-token',
             'remote previews use the known playing item and account-scoped BIF credentials');
         const previewsBefore = calls.filter(call => call.path.endsWith('/ThumbnailSet')).length;
-        return source.remoteState({ targetId: 'target', videoPreviews: false }, host).then(state => {
+        failDetails = true;
+        const poll = () => source.remoteState({ targetId: 'target', videoPreviews: false }, host);
+        return poll().then(() => {
+            failDetails = false;
+            return poll();
+        }).then(state => {
             check(!state.preview && state.audioTracks.length > 0, 'disabled remote previews preserve playback tracks');
             check(calls.filter(call => call.path.endsWith('/ThumbnailSet')).length === previewsBefore,
                 'disabled remote state does not fetch thumbnails');

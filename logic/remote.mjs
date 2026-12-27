@@ -175,16 +175,26 @@ export function createRemote(options) {
         if (!cached || cached.key !== key) {
             // A closed remote panel cancels its own poll, not the next poll's metadata.
             const network = options.sourceHost.http ? options.sourceHost : host;
+            function forget() {
+                if (mediaCache.get(id) === cached) mediaCache.delete(id);
+            }
             const details = request(network, 'GET', userPath('/Items/') + encodeURIComponent(media.Id),
-                { Fields: 'MediaSources' }).then(details => String(details.Id) === String(media.Id) ? details : {}, () => ({}));
+                { Fields: 'MediaSources' }).then(details => {
+                    if (details && String(details.Id) === String(media.Id)) return details;
+                    forget();
+                    return {};
+                }, () => { forget(); return {}; });
             const thumbnails = videoPreviews === false ? Promise.resolve(null)
                 : request(network, 'GET', '/Items/' + encodeURIComponent(media.Id) + '/ThumbnailSet', { Width: 320 })
-                    .then(value => value, () => null);
+                    .catch(error => {
+                        if (error.message !== 'http_404') forget();
+                        return null;
+                    });
             cached = { key: key, pending: Promise.all([details, thumbnails]).then(([details, thumbnails]) => ({
                 media: details, preview: videoPreviews === false ? undefined
                     : options.trickplay(details, (raw.PlayState || {}).MediaSourceId,
                         thumbnails, server, options.previewHeaders())
-            })) };
+            })).catch(error => { forget(); throw error; }) };
             mediaCache.set(id, cached);
             if (mediaCache.size > 128)
                 mediaCache.delete(mediaCache.keys().next().value);
