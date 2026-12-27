@@ -282,7 +282,7 @@ export function createSource(configuration, sourceHost) {
                     && code.toLowerCase().split(',').some(part => part.trim() === 'copy'));
                 if (copying ? !copy : source.SupportsTranscoding === false)
                     continue;
-                return { url: media.url, playMethod: copying ? 'DirectStream' : 'Transcode' };
+                return { url: media.url, playMethod: copying ? 'DirectStream' : 'Transcode', parameters: media.parameters };
             } catch (error) { problem = error; }
         }
         // A SupportsDirectStream flag alone never authorizes a static fallback.
@@ -309,13 +309,23 @@ export function createSource(configuration, sourceHost) {
             LiveStreamId: key, PlaySessionId: id(playback.PlaySessionId) }).then(() => {}, () => {})));
     }
 
+    function burnedSubtitle(streams, parameters) {
+        if (!parameters) return undefined;
+        const indexes = parameters.filter(([key]) => key.toLowerCase() === 'subtitlestreamindex');
+        const methods = parameters.filter(([key]) => key.toLowerCase() === 'subtitlemethod');
+        if (indexes.length > 1 || methods.length > 1) return undefined;
+        if (indexes.length && indexes[0][1] === '-1') return -1;
+        if (methods.length && methods[0][1].toLowerCase() !== 'encode') return undefined;
+        const burned = streams.filter(track => track.Type === 'Subtitle' && track.DeliveryMethod === 'Encode'
+            && (!indexes.length || String(track.Index) === indexes[0][1]));
+        return burned.length === 1 ? burned[0].Index : undefined;
+    }
+
     function playbackTrack(track, source, key, method) {
         const result = stream(track);
         if (result.type !== 'Subtitle')
             return result;
-        if (method !== 'DirectPlay' && track.DeliveryMethod === 'Encode')
-            return undefined; // Burned-in subtitles are not a selectable track.
-        if (method !== 'DirectPlay' && track.DeliveryMethod === 'Embed')
+        if (method !== 'DirectPlay' && ['Embed', 'Encode'].includes(track.DeliveryMethod))
             result.external = false;
         else if (track.DeliveryMethod === 'External')
             result.external = true;
@@ -595,10 +605,12 @@ export function createSource(configuration, sourceHost) {
                 const rawSources = array(raw && raw.MediaSources);
                 const sameEdition = raw && (id(source.Id) === itemId(raw.Id)
                     || (rawSources.length === 1 && id(rawSources[0] && rawSources[0].Id) === id(source.Id)));
+                const streams = tracks(source.MediaStreams);
                 const result = Object.assign({ url: url, headers: { 'X-Emby-Token': token }, variantId: id(source.Id),
                     playSessionId: sessionId || '', playMethod: playMethod,
                     container: container(playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer),
-                    streams: tracks(source.MediaStreams).map(track => playbackTrack(track, source, key, playMethod)).filter(Boolean),
+                    streams: streams.map(track => playbackTrack(track, source, key, playMethod)),
+                    subtitleStreamIndex: burnedSubtitle(streams, chosen.parameters),
                     segments: live ? [] : segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
                         RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
                     trickplay: preview }, live ? { live: true } : playbackMetadata(source, playMethod === 'DirectPlay'

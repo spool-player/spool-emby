@@ -239,8 +239,16 @@ function* tracksChaptersAndPreviews() {
     edition.MediaStreams[3].DeliveryMethod = 'Encode';
     edition.MediaStreams[4].DeliveryMethod = 'Embed';
     result = yield resolve(f);
-    check(!result.streams.some(track => track.index === 2) && !result.streams.find(track => track.index === 3).external,
-        'burned-in tracks are not selectable and embedded delivery is not tagged as an external file');
+    const burned = result.streams.find(track => track.index === 2);
+    check(burned && !burned.external && !burned.url && result.subtitleStreamIndex === 2
+        && !result.streams.find(track => track.index === 3).external, 'a burned subtitle retains its source index for Off');
+    edition.MediaStreams[4].DeliveryMethod = 'Encode';
+    check((yield resolve(f, { subtitleStreamIndex: 3 })).subtitleStreamIndex === undefined,
+        'the request is not evidence of delivery');
+    edition.TranscodingUrl += '&SubtitleStreamIndex=2&SubtitleMethod=Encode';
+    check((yield resolve(f, { subtitleStreamIndex: 3 })).subtitleStreamIndex === 2, 'negotiated burn wins over the requested track');
+    edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264&SubtitleStreamIndex=-1';
+    check((yield resolve(f, { subtitleStreamIndex: -1 })).subtitleStreamIndex === -1, 'explicit server Off wins');
 }
 
 function* progressAndCleanup() {
