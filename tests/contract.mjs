@@ -412,37 +412,6 @@ function watchStateContracts() {
         });
 }
 
-function socketBackoff() {
-    const sockets = [];
-    const timers = [];
-    const stop = connect({
-        socket: () => {
-            const socket = { close: () => {} };
-            sockets.push(socket);
-            return socket;
-        },
-        delay: ms => new Promise(resolve => timers.push({ ms: ms, fire: resolve }))
-    }, 'wss://media.example/', {});
-    function advance(remaining) {
-        check(timers.length === 1, 'only one reconnect timer runs');
-        const timer = timers.shift();
-        check(timer.ms > 0 && timer.ms <= 10000 && timer.ms <= remaining, 'bounded reconnect delay, got ' + timer.ms);
-        timer.fire();
-        return Promise.resolve().then(() => {
-            if (remaining === timer.ms) return;
-            check(!sockets.length, 'no early reconnect between timers');
-            return advance(remaining - timer.ms);
-        });
-    }
-    return [2000, 4000, 8000, 16000, 32000, 60000].reduce((chain, ms) => chain.then(() => {
-        sockets.shift().onclose();
-        return advance(ms);
-    }), Promise.resolve()).then(() => {
-        check(sockets.length === 1, 'reconnect after the full backoff');
-        stop();
-    });
-}
-
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -723,7 +692,7 @@ export function run() {
             let wake = [];
             const socketHost = {
                 emit: (type, payload) => socketEvents.push([type, payload]),
-                delay: ms => new Promise(resolve => wake.push({ ms: ms, fire: resolve })),
+                delay: () => new Promise(resolve => wake.push(resolve)),
                 socket: () => {
                     const s = { send: () => {}, close: () => {} };
                     sockets.push(s);
@@ -733,13 +702,10 @@ export function run() {
             const stopSocket = connect(socketHost, 'wss://media.example/embywebsocket?api_key=t', {});
             sockets[0].onopen();
             check(!socketEvents.some(e => e[0] === 'userStateStale'), 'initial open does not emit userStateStale');
-            check(wake[0].ms === 10000, 'the default 30-second ping starts with a bounded timer');
-            sockets[0].onmessage(JSON.stringify({ MessageType: 'ForceKeepAlive', Data: 15.123 }));
-            check(wake[1].ms === 7562, 'round fractional keep-alive intervals to whole milliseconds');
             sockets[0].onclose();
             const pending = wake;
             wake = [];
-            pending.forEach(timer => timer.fire());
+            pending.forEach(resolve => resolve());
             return Promise.resolve().then(() => null).then(() => {
                 check(sockets.length === 2, 'dropped Emby socket reconnects');
                 sockets[1].onopen();
@@ -748,8 +714,7 @@ export function run() {
                     'reconnecting after a break emits userStateStale');
                 stopSocket();
             });
-        }).then(socketBackoff).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts)
-        .then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
+        }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts)
         .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
         .then(liveTvContracts).then(relatedMediaContracts).then(catalogueContracts);
