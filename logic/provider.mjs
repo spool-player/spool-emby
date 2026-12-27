@@ -137,6 +137,7 @@ export function createSource(configuration, sourceHost) {
     const token = configuration.token || '';
     const userId = configuration.userId || '';
     const sessions = new Map();
+    const endedEncodings = new Set();
     const progressEvents = {
         tick: 'TimeUpdate', pause: 'Pause', unpause: 'Unpause', seek: 'TimeUpdate',
         volume: 'VolumeChange', rate: 'PlaybackRateChange', quality: 'QualityChange',
@@ -289,15 +290,28 @@ export function createSource(configuration, sourceHost) {
         throw problem || new Error('selected_variant_unplayable');
     }
 
-    function closePlayback(host, sessionId, fallback) {
+    function closePlayback(host, sessionId, fallback, reportFailed) {
         const session = sessions.get(sessionId);
-        sessions.delete(sessionId);
         const cleanup = [];
-        if (sessionId && (session ? session.transcoding : fallback))
-            cleanup.push(request(host, 'DELETE', '/Videos/ActiveEncodings', { DeviceId: device.id, PlaySessionId: sessionId }));
+        if (sessionId && (session ? session.transcoding : fallback && !endedEncodings.has(sessionId)))
+            cleanup.push(request(host, 'DELETE', '/Videos/ActiveEncodings', { DeviceId: device.id, PlaySessionId: sessionId })
+                .then(() => {
+                    if (session) session.transcoding = false;
+                    // A retry of a failed Stopped report can arrive after the session was released.
+                    if (reportFailed) endedEncodings.add(sessionId);
+                    if (endedEncodings.size > 64) endedEncodings.delete(endedEncodings.values().next().value);
+                }));
         if (session && session.liveStreamId)
-            cleanup.push(request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: session.liveStreamId, PlaySessionId: sessionId }));
-        return Promise.all(cleanup).then(() => ({}));
+            cleanup.push(request(host, 'POST', '/LiveStreams/Close', { LiveStreamId: session.liveStreamId, PlaySessionId: sessionId })
+                .then(() => { session.liveStreamId = ''; }));
+        // Wait for both acknowledgements before the host can start its retry.
+        let failure;
+        return Promise.all(cleanup.map(task => task.catch(error => { failure = error; }))).then(() => {
+            if (failure) throw failure;
+            if (!reportFailed) endedEncodings.delete(sessionId);
+            if (sessions.get(sessionId) === session) sessions.delete(sessionId);
+            return {};
+        });
     }
 
     function closeUnusedLive(host, playback, selected) {
@@ -305,8 +319,12 @@ export function createSource(configuration, sourceHost) {
         active.add(id(selected && selected.LiveStreamId));
         const abandoned = new Set(records(playback.MediaSources).filter(source => source.RequiresClosing === true)
             .map(source => id(source.LiveStreamId)).filter(key => key && !active.has(key)));
-        return Promise.all(Array.from(abandoned, key => request(host, 'POST', '/LiveStreams/Close', {
-            LiveStreamId: key, PlaySessionId: id(playback.PlaySessionId) }).then(() => {}, () => {})));
+        // No stop report will follow for these IDs. Stay within the host's request limit and retry here.
+        return Array.from(abandoned).reduce((pending, key) => {
+            const close = () => request(sourceHost.http ? sourceHost : host, 'POST', '/LiveStreams/Close', {
+                LiveStreamId: key, PlaySessionId: id(playback.PlaySessionId) });
+            return pending.then(close).catch(close).catch(() => host.log('warn', 'Unused tuner close failed', {}));
+        }, Promise.resolve());
     }
 
     function burnedSubtitle(streams, parameters) {
@@ -594,9 +612,11 @@ export function createSource(configuration, sourceHost) {
                 // Other sources the server opens on request (channel plugins, say) stay ordinary
                 // videos: an opened stream alone does not make one live.
                 const live = args.itemType === 'TvChannel' || source.IsInfiniteStream === true;
-                if (sessionId)
+                if (sessionId) {
+                    endedEncodings.delete(sessionId);
                     sessions.set(sessionId, { liveStreamId: source.RequiresClosing === true ? id(source.LiveStreamId) : '',
                         transcoding: playMethod !== 'DirectPlay', live: live });
+                }
                 const preview = args.videoPreviews === false || live ? undefined
                     : trickplay(raw, source.Id, previews, server, { 'X-Emby-Token': token });
                 host.log('debug', 'Emby playback resolved', { playMethod: playMethod });
@@ -634,7 +654,7 @@ export function createSource(configuration, sourceHost) {
             const restart = args.transition === 'restart';
             // Quality and stream restarts keep the same play: end the old server
             // transcode without posting Stopped or a new Playing (which raises PlayCount).
-            if (args.event === 'stop' && restart)
+            if (args.event === 'stop' && (restart || session && session.reported))
                 return cleanup();
             const eventName = progressEventName(args);
             lastTracks = args.event === 'stop' ? null
@@ -653,11 +673,15 @@ export function createSource(configuration, sourceHost) {
             repeatModes.includes(args.repeatMode) && args.event !== 'stop'
                 ? { RepeatMode: args.repeatMode, Shuffle: args.shuffled === true } : {},
             catalogue.queueFields(args))).then(
-                () => args.event === 'stop' ? cleanup() : {},
-                error => args.event === 'stop' ? cleanup().then(() => { throw error; }, () => { throw error; })
+                () => {
+                    if (args.event !== 'stop') return {};
+                    if (session) session.reported = true;
+                    return cleanup();
+                },
+                error => args.event === 'stop' ? cleanup(true).then(() => { throw error; }, () => { throw error; })
                     : Promise.reject(error));
-            function cleanup() {
-                return closePlayback(host, id(args.playSessionId), args.playMethod === 'Transcode' || args.playMethod === 'DirectStream');
+            function cleanup(reportFailed) {
+                return closePlayback(host, id(args.playSessionId), args.playMethod === 'Transcode' || args.playMethod === 'DirectStream', reportFailed);
             }
         },
 

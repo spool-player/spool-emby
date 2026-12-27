@@ -200,27 +200,48 @@ function onNowAndRange() {
         'the guide span maps'));
 }
 
+function retryCleanup(failing) {
+    let stopped = 0, closed = 0, ended = 0;
+    const info = { PlaySessionId: 'play', MediaSources: [{ Id: 'src', IsInfiniteStream: true,
+        LiveStreamId: 'stream', RequiresClosing: true, TranscodingUrl: '/Videos/one/master.m3u8?VideoCodec=h264',
+        MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] }] };
+    const attempt = (step, count) => respond({}, failing === step && count === 1 ? 500 : 200);
+    const f = emby({ 'POST /Items/one/PlaybackInfo': info,
+        'POST /Sessions/Playing/Stopped': () => attempt('report', ++stopped),
+        'POST /LiveStreams/Close': () => attempt('tuner', ++closed),
+        'DELETE /Videos/ActiveEncodings': () => attempt('encoding', ++ended) });
+    const tv = source(f);
+    return tv.resolve({ itemId: 'one', itemType: 'TvChannel', positionTicks: '0' }, f.host).then(play => {
+        const stop = () => tv.report({ itemId: 'one', event: 'stop', playSessionId: play.playSessionId,
+            variantId: play.variantId, playMethod: play.playMethod, positionTicks: '0' }, f.host);
+        return fails(stop, 'http_500').then(stop);
+    }).then(() => check(stopped === (failing === 'report' ? 2 : 1) && closed === (failing === 'tuner' ? 2 : 1)
+        && ended === (failing === 'encoding' ? 2 : 1), 'retry only the failed ' + failing));
+}
+
 function unusedTuners() {
     const opened = { Id: 'src', IsInfiniteStream: true, LiveStreamId: 'keep', RequiresClosing: true,
         Container: 'ts', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] };
     const unused = { Id: 'other', RequiresClosing: true, LiveStreamId: 'unused' };
     const info = { PlaySessionId: 'play', MediaSources: [opened, unused, unused] };
-    const f = emby({ 'POST /Items/one/PlaybackInfo': info, 'POST /LiveStreams/Close': {} });
+    let attempts = 0;
+    const f = emby({ 'POST /Items/one/PlaybackInfo': info,
+        'POST /LiveStreams/Close': () => respond({}, ++attempts === 1 ? 500 : 200) });
     const tv = source(f);
     const resolve = () => tv.resolve({ itemId: 'one', itemType: 'TvChannel', positionTicks: '0' }, f.host);
     const closed = () => f.calls.filter(call => call.path === '/LiveStreams/Close')
         .map(call => /LiveStreamId=([^&]+)/.exec(call.url)[1]).join();
     return resolve().then(() => {
-        check(closed() === 'unused', 'release only the unselected tuner, once');
+        check(closed() === 'unused,unused', 'retry the one unselected tuner once');
         info.PlaySessionId = 'failed';
         info.MediaSources = [unused, Object.assign({}, opened, { SupportsDirectPlay: false })];
         return fails(resolve, 'selected_variant_unplayable');
     }).then(() => {
-        check(closed() === 'unused,unused', 'release every unused tuner on rejection except active IDs');
+        check(closed() === 'unused,unused,unused', 'release every unused tuner on rejection except active IDs');
         delete info.PlaySessionId;
         info.MediaSources = [Object.assign({}, opened, { LiveStreamId: 'orphan' })];
         return fails(resolve, 'playback_unavailable');
-    }).then(() => check(closed() === 'unused,unused,orphan', 'never return a tuner that cannot be stopped'));
+    }).then(() => check(closed() === 'unused,unused,unused,orphan', 'never return a tuner that cannot be stopped'));
 }
 
 function livePlayback() {
@@ -315,5 +336,7 @@ function livePlayback() {
 }
 
 export function liveTvContracts() {
-    return offering().then(lineup).then(guideWindows).then(onNowAndRange).then(unusedTuners).then(livePlayback);
+    return offering().then(lineup).then(guideWindows).then(onNowAndRange)
+        .then(() => retryCleanup('tuner')).then(() => retryCleanup('encoding')).then(() => retryCleanup('report'))
+        .then(unusedTuners).then(livePlayback);
 }
