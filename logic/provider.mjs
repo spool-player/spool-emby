@@ -588,6 +588,8 @@ export function createSource(configuration, sourceHost) {
                     return reject(problem);
                 const { url, playMethod } = chosen;
                 const sessionId = id(playback.PlaySessionId);
+                if (!sessionId && source.RequiresClosing === true && id(source.LiveStreamId))
+                    return reject(new Error('playback_unavailable'));
                 // A channel's source is an unending stream the server opened for this session.
                 // Other sources the server opens on request (channel plugins, say) stay ordinary
                 // videos: an opened stream alone does not make one live.

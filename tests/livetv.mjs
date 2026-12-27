@@ -200,6 +200,29 @@ function onNowAndRange() {
         'the guide span maps'));
 }
 
+function unusedTuners() {
+    const opened = { Id: 'src', IsInfiniteStream: true, LiveStreamId: 'keep', RequiresClosing: true,
+        Container: 'ts', SupportsDirectPlay: true, MediaStreams: [{ Type: 'Video', Index: 0, Codec: 'h264' }] };
+    const unused = { Id: 'other', RequiresClosing: true, LiveStreamId: 'unused' };
+    const info = { PlaySessionId: 'play', MediaSources: [opened, unused, unused] };
+    const f = emby({ 'POST /Items/one/PlaybackInfo': info, 'POST /LiveStreams/Close': {} });
+    const tv = source(f);
+    const resolve = () => tv.resolve({ itemId: 'one', itemType: 'TvChannel', positionTicks: '0' }, f.host);
+    const closed = () => f.calls.filter(call => call.path === '/LiveStreams/Close')
+        .map(call => /LiveStreamId=([^&]+)/.exec(call.url)[1]).join();
+    return resolve().then(() => {
+        check(closed() === 'unused', 'release only the unselected tuner, once');
+        info.PlaySessionId = 'failed';
+        info.MediaSources = [unused, Object.assign({}, opened, { SupportsDirectPlay: false })];
+        return fails(resolve, 'selected_variant_unplayable');
+    }).then(() => {
+        check(closed() === 'unused,unused', 'release every unused tuner on rejection except active IDs');
+        delete info.PlaySessionId;
+        info.MediaSources = [Object.assign({}, opened, { LiveStreamId: 'orphan' })];
+        return fails(resolve, 'playback_unavailable');
+    }).then(() => check(closed() === 'unused,unused,orphan', 'never return a tuner that cannot be stopped'));
+}
+
 function livePlayback() {
     step = 'live playback';
     const reports = [];
@@ -292,5 +315,5 @@ function livePlayback() {
 }
 
 export function liveTvContracts() {
-    return offering().then(lineup).then(guideWindows).then(onNowAndRange).then(livePlayback);
+    return offering().then(lineup).then(guideWindows).then(onNowAndRange).then(unusedTuners).then(livePlayback);
 }
