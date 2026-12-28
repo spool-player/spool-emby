@@ -330,6 +330,9 @@ against an authorized real Emby server.
 
 ## Releasing
 
+Release **0.1.16** adds **Download in browser** on supported desktops. The link includes
+your reusable sign-in key. Spool asks before opening it.
+
 Release **0.1.14** needs a Spool build that knows the `liveTv` capability; older
 builds refuse the package and keep the provider they have. Publish it in the store
 with `requires: ["liveTv"]`, as spool-jellyfin 0.2.18 was. It adds:
