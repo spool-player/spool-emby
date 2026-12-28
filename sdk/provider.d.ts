@@ -29,7 +29,7 @@ export type SetupContext = {
  * offer only names present in `host.capabilities`.
  */
 export type Capability = 'search' | 'userState' | 'reporting' | 'segments' | 'groupPlayback'
-    | 'remoteControl' | 'streamQuality' | 'trickplay' | 'speedTest' | 'downloads' | 'downloadTranscode'
+    | 'remoteControl' | 'streamQuality' | 'trickplay' | 'speedTest' | 'downloads' | 'downloadTranscode' | 'browserDownload'
     | 'discovery' | 'artworkOwners' | 'suggestions' | 'playbackPreferences' | 'settingsStorage'
     | 'itemActions' | 'collectionEditing' | 'playbackQueueReporting' | 'remoteTargets' | 'httpMetadata'
     | 'originGrants' | 'lanProbe' | 'accountActivation' | 'liveTv';
@@ -541,6 +541,8 @@ export interface Source extends CatalogueOperations, PreferenceOperations, Appli
 
     /** itemType is the item's own type, such as TvChannel. */
     resolve?: Operation<PlaybackContext & { itemId: string; itemType?: string; variantId?: string; positionTicks: string; forceTranscode: boolean }, Resolved | PickRequest | Unavailable>;
+    /** Optional browserDownload, offered alongside downloads. Original only, no headers. */
+    browserDownload?: Operation<DownloadArgs & { mode: 'original' }, { url: string; signedIn: boolean } | PickRequest>;
     /** Capability downloads; downloadTranscode additionally allows mode=transcoded.
      * Negotiate only; native code streams the finite file without buffering it.
      * A PickRequest repeats this call with picker answers merged into the arguments.

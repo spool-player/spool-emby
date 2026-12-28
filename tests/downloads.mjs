@@ -58,7 +58,10 @@ export function downloadContracts() {
     const source = createSource({ server: 'https://media.example', userId: 'u', token: 'secret' }, host);
     const args = { itemId: 'film', mode: 'transcoded', maxBitrate: 2000000, maxHeight: 720 };
     let cleanup;
-    return source.download({ itemId: 'film', mode: 'original' }, host).then(result => {
+    return source.browserDownload({ itemId: 'film' }, host).then(link => {
+        check(link.signedIn && link.url.endsWith('/emby/Items/film/Download?api_key=secret'), 'browser original');
+        return source.download({ itemId: 'film', mode: 'original' }, host);
+    }).then(result => {
         check(result.pick.variants.map(value => value.id).join(',') === 'theatrical,extended'
             && !calls.some(call => call.path === '/Items/film/PlaybackInfo'),
             'multiple editions ask before negotiating any file');
@@ -100,6 +103,8 @@ export function downloadContracts() {
             'selected_variant_unavailable');
     }).then(() => {
         policy.EnableContentDownloading = false;
+        return fails(() => source.browserDownload(args, host), 'download_not_permitted');
+    }).then(() => {
         const before = calls.filter(call => call.path === '/Items/film/PlaybackInfo').length;
         return fails(() => source.download(Object.assign({}, args, { variantId: 'extended' }), host),
             'download_not_permitted').then(() => check(calls.filter(call => call.path === '/Items/film/PlaybackInfo').length === before,

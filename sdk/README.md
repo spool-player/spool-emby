@@ -240,6 +240,15 @@ bounded endpoint, omit `speedTest`; retain explicit quality/source choices
 instead of inventing a measurement. Per-account measurements are appropriate
 for a fixed media server, not interchangeable across arbitrary stream origins.
 
+## Browser downloads
+
+With `downloads`, add `browserDownload` to `optionalCapabilities` and offer it in
+`describe` when granted. Desktop hosts call `browserDownload({itemId, mode: "original"}, host)`
+with the same picker replies as `download`. Check download permission and return a fresh
+`{url, signedIn}` for the original file on an approved HTTP(S) origin, without headers.
+Set `signedIn` to true for a reusable sign-in. Never log the link. The host asks before
+opening such a link for the first time per account in this session.
+
 ## Offline downloads
 
 Declare and offer `downloads` for original media and additionally `downloadTranscode`

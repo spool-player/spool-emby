@@ -59,7 +59,7 @@ export function createDownloads({ request, userPath, segment, query, streamUrl, 
     const release = (host, deviceId, playSessionId) => request(host, 'DELETE', '/Videos/ActiveEncodings', {
         DeviceId: deviceId, PlaySessionId: playSessionId });
     return {
-        download: (args, host) => {
+        download: (args, host, browser) => {
             if (args.mode !== 'original' && args.mode !== 'transcoded')
                 throw new Error('invalid_download_mode');
             if (args.mode === 'transcoded' && ((args.maxBitrate !== undefined && (!Number.isSafeInteger(args.maxBitrate)
@@ -82,6 +82,12 @@ export function createDownloads({ request, userPath, segment, query, streamUrl, 
                     }
                     const sources = mediaSources(raw.MediaSources);
                     const eligible = sources.filter(source => finite(raw, source));
+                    if (browser) {
+                        if (!eligible.length || !['Video', 'Audio'].includes(raw.MediaType))
+                            throw new Error('download_finite_file_unavailable');
+                        return { url: server + '/emby/Items/' + segment(args.itemId) + '/Download?'
+                            + query({ api_key: token }), signedIn: true };
+                    }
                     if (args.variantId && !sources.some(source => String(source.Id) === args.variantId))
                         throw new Error('selected_variant_unavailable');
                     const source = args.variantId ? eligible.find(source => String(source.Id) === args.variantId)

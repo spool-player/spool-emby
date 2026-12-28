@@ -2,7 +2,7 @@
   "format": 3,
   "id": "spool.emby",
   "name": "Emby",
-  "version": "0.1.15",
+  "version": "0.1.16",
   "publisher": "Spool",
   "summary": "Your Emby server",
   "homepage": "https://github.com/spool-player/spool-emby",
@@ -32,6 +32,7 @@
     "liveTv"
   ],
   "optionalCapabilities": [
+    "browserDownload",
     "searchItemTypes"
   ],
   "origins": [

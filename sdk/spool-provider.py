@@ -35,7 +35,7 @@ MAX_TAR = MAX_EXPANDED + MAX_MEMBERS * 1024 + tarfile.RECORDSIZE
 EXTENSIONS = {".mjs", ".js", ".qml", ".json", ".png", ".jpg", ".svg", ".webp", ".ttf", ".otf", ".txt", ".md", ".map"}
 QML_IMPORTS = {"QtQuick", "QtQuick.Layouts", "QtQuick.Controls", "QtQml", "QtQml.Models", "Spool"}
 CAPABILITIES = {"search", "userState", "reporting", "segments", "streamQuality", "trickplay", "discovery",
-                "groupPlayback", "remoteControl", "speedTest", "downloads", "downloadTranscode",
+                "groupPlayback", "remoteControl", "speedTest", "browserDownload", "downloads", "downloadTranscode",
                 "artworkOwners", "suggestions", "playbackPreferences", "settingsStorage", "itemActions",
                 "collectionEditing", "playbackQueueReporting", "remoteTargets", "httpMetadata",
                 "originGrants", "lanProbe", "accountActivation", "liveTv"}
