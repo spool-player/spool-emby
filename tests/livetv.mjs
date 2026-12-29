@@ -90,10 +90,10 @@ function offering() {
     });
 }
 
-function recovery() {
-    let lineup = null;
+function recovery(status) {
+    let lineup = null, failure = 503;
     const fixture = emby({ 'GET /Users/u': { Id: 'u', Policy: {} },
-        'GET /LiveTv/Channels': () => lineup ? respond(lineup) : respond({}, 503) });
+        'GET /LiveTv/Channels': () => lineup ? respond(lineup) : respond({}, failure) });
     const waits = [];
     let wake;
     const socket = { send: () => {}, close: () => {} };
@@ -117,15 +117,20 @@ function recovery() {
     }).then(() => {
         check(tv.describe().capabilities.liveTv, 'initial failure recovers without a socket event');
         lineup = null;
+        failure = status;
         socket.onopen();
         return settle();
     }).then(() => {
+        if ([403, 404, 410].includes(status)) {
+            check(!tv.describe().capabilities.liveTv && waits.length === 2, 'withdraw without retry on HTTP ' + status);
+            return;
+        }
         check(tv.describe().capabilities.liveTv && offered(fixture).length === 1, 'transient failure keeps the offer');
         lineup = { Items: [] };
         wake();
         return settle();
     }).then(() => check(!tv.describe().capabilities.liveTv && offered(fixture).length === 2,
-        'confirmed empty lineup withdraws the offer'));
+        'unavailable channels withdraw the offer'));
 }
 
 function lineup() {
@@ -173,7 +178,7 @@ function guideWindows() {
             pages++;
             if (call.query.StartIndex === '0')
                 return respond({ Items: Array.from({ length: 2000 }, (_, index) =>
-                    show('p' + index, index % 2 ? 'b' : 'a', start + index * 1000, start + index * 1000 + 1000)) });
+                    show('p' + index, index % 2 ? 'b' : 'a', start + (index < 20 ? 0 : index * 1000), start + index * 1000 + 1000)) });
             return respond({ Items: [
                 show('late', 'b', end - hour, end + hour, { IsPremiere: true, EpisodeTitle: 'Pilot',
                     ParentIndexNumber: 1, IndexNumber: 2, ImageTags: { Primary: 'thumb' } }),
@@ -193,6 +198,7 @@ function guideWindows() {
             && first.EnableTotalRecordCount === 'false', 'one request names the channels and the window');
         check(pages === 2 && asks[1].query.StartIndex === '2000', 'a full page is followed by the next');
         const ids = result.programmes.map(cell => cell.id);
+        check(ids.slice(0, 10).join() === 'p0,p10,p12,p14,p16,p18,p2,p4,p6,p8', 'break guide ties by programme id');
         check(ids.length === 2001 && ['ended', 'after', 'instant', 'elsewhere', 'broken'].every(id => ids.indexOf(id) < 0),
             'only programmes overlapping the half-open window on asked-for channels remain');
         const late = result.programmes.find(cell => cell.id === 'late');
@@ -374,7 +380,8 @@ function livePlayback() {
 }
 
 export function liveTvContracts() {
-    return offering().then(recovery).then(lineup).then(guideWindows).then(onNowAndRange)
+    return offering().then(() => [503, 401, 403, 404, 410].reduce((pending, code) =>
+        pending.then(() => recovery(code)), Promise.resolve())).then(lineup).then(guideWindows).then(onNowAndRange)
         .then(() => retryCleanup('tuner')).then(() => retryCleanup('encoding')).then(() => retryCleanup('report'))
         .then(unusedTuners).then(livePlayback);
 }
