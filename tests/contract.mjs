@@ -448,6 +448,31 @@ function offlinePlay(source) {
         'retrying an acknowledged finish does not increment twice'));
 }
 
+function audioConversion() {
+    const source = account('ua', 't');
+    const resolve = path => {
+        const fixture = server({ 'POST /Items/song/PlaybackInfo': call => {
+            const profile = call.body.DeviceProfile;
+            const audio = profile.TranscodingProfiles.filter(row => row.Type === 'Audio');
+            check(audio[0].Protocol === 'hls' && audio[0].Container === 'ts' && audio[0].AudioCodec === 'aac'
+                && audio[1].Protocol === 'http' && audio[1].AudioCodec === 'mp3'
+                && profile.MusicStreamingTranscodingBitrate <= 128000, 'prefer capped audio HLS with MP3 fallback');
+            return respond({ MediaSources: [{ Id: 'song', Bitrate: 900000, SupportsDirectPlay: true,
+                RunTimeTicks: '2400000000', MediaStreams: [{ Type: 'Audio', Index: 0 }],
+                TranscodingUrl: '/Audio/song/' + path + '&StartTimeTicks=1200000000' }] });
+        } });
+        return source.resolve({ itemId: 'song', itemType: 'Audio', positionTicks: '1200000000', maxBitrate: 128000 }, fixture.host);
+    };
+    return resolve('master.m3u8?AudioCodec=aac').then(result => {
+        check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/master.m3u8')
+            && !result.url.includes('1200000000') && !Number(result.timelineOriginTicks)
+            && Number(result.source.runtimeTicks) === 2400000000, 'seek within the full HLS timeline');
+        return resolve('stream.mp3?AudioCodec=mp3');
+    }).then(result => check(result.playMethod === 'Transcode' && result.url.includes('/Audio/song/stream.mp3')
+        && result.url.includes('StartTimeTicks=1200000000') && result.timelineOriginTicks === '1200000000',
+        'progressive audio starts at the negotiated position'));
+}
+
 function artistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Users/ua/Items': call => {
@@ -564,7 +589,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(datedPlay)
+    return playlistBrowse().then(artistBrowse).then(datedPlay).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];

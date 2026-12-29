@@ -34,14 +34,16 @@ export function deviceProfile(context, inLocalNetwork) {
         Name: 'Spool',
         MaxStreamingBitrate: bitrate,
         MaxStaticBitrate: bitrate,
-        MusicStreamingTranscodingBitrate: 1280000,
+        MusicStreamingTranscodingBitrate: Math.min(bitrate, 320000),
         DirectPlayProfiles: directPlay,
         TranscodingProfiles: (output.length ? [{
             Type: 'Video', Container: 'mp4', Protocol: 'hls', Context: 'Streaming',
             AudioCodec: 'aac,ac3,eac3,mp3,flac,opus,dts,truehd', VideoCodec: output.join(','),
             MaxAudioChannels: '6', MinSegments: 2, BreakOnNonKeyFrames: false
-        }] : []).concat([{ Type: 'Audio', Container: 'mp3', Protocol: 'http', Context: 'Streaming',
-            AudioCodec: 'mp3' }]),
+        }] : []).concat([
+            { Type: 'Audio', Container: 'ts', Protocol: 'hls', Context: 'Streaming', AudioCodec: 'aac' },
+            { Type: 'Audio', Container: 'mp3', Protocol: 'http', Context: 'Streaming', AudioCodec: 'mp3' }
+        ]),
         ContainerProfiles: [],
         // Missing dimensions must not silently defeat an explicit height ceiling.
         CodecProfiles: height > 0 ? [{ Type: 'Video', Conditions: [{

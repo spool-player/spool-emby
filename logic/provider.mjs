@@ -689,6 +689,16 @@ export function createSource(configuration, sourceHost) {
                         RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
                     trickplay: preview }, live ? { live: true } : playbackMetadata(source, playMethod === 'DirectPlay'
                         && !source.IsInfiniteStream && !source.LiveStreamId));
+                // Seek on the complete HLS playlist. A progressive conversion
+                // instead starts its own clock at the requested offset.
+                if (playMethod === 'Transcode' && /\/Audio\//i.test(url.split('?')[0])) {
+                    if (/\.m3u8(?:\?|$)/i.test(url))
+                        result.url = url.replace(/([?&])StartTimeTicks=\d+/i, '$1StartTimeTicks=0');
+                    else {
+                        const start = /[?&]StartTimeTicks=(\d+)(?:&|$)/i.exec(url);
+                        if (start) result.timelineOriginTicks = ticks(start[1]);
+                    }
+                }
                 return closeUnusedLive(host, playback, source).then(() => result);
             });
         },
