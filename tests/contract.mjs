@@ -450,13 +450,31 @@ function offlinePlay(source) {
 
 function artistBrowse() {
     const source = account('ua', 't');
-    const fixture = server({ 'GET /Users/ua/Items': { Items: [{ Id: 'song' }], TotalRecordCount: 1 } });
-    return source.browse({ parentId: 'guest', parentType: 'MusicArtist' }, fixture.host).then(page => {
-        const url = decodeURIComponent(fixture.calls[0].url);
-        check(/ArtistIds=guest/.test(url) && /IncludeItemTypes=MusicAlbum,Audio/.test(url) && !/ParentId=/.test(url)
-            && page.items[0].id === 'song', 'find tagged artists without a physical folder');
+    const fixture = server({ 'GET /Users/ua/Items': call => {
+        check(!/ParentId=/.test(call.url) && /Recursive=true/.test(call.url), 'search across library folders');
+        if (/ArtistIds=guest/.test(call.url) && /IncludeItemTypes=MusicAlbum/.test(call.url))
+            return respond({ Items: [], TotalRecordCount: 0 });
+        check(/ArtistIds=guest/.test(call.url) && /IncludeItemTypes=Audio/.test(call.url)
+            && decodeURIComponent(call.url).includes('SortBy=Album,ParentIndexNumber,IndexNumber,SortName'),
+            'songs in album, disc and track order');
+        return respond({ Items: [{ Id: /StartIndex=0/.test(call.url) ? 'one' : 'two' }], TotalRecordCount: 2 });
+    } });
+    const browse = cursor => source.browse({ parentId: 'guest', parentType: 'MusicArtist', limit: 1, cursor: cursor }, fixture.host);
+    return browse().then(first => {
+        check(first.items[0].id === 'one' && !first.exhausted, 'a guest without albums still has songs');
+        return browse(first.cursor);
+    }).then(last => {
+        check(last.items[0].id === 'two' && last.exhausted, 'continue inside songs');
+        const mixed = server({ 'GET /Users/ua/Items': call => respond({ TotalRecordCount: 1,
+            Items: [{ Id: /IncludeItemTypes=MusicAlbum/.test(call.url) ? 'album' : 'song' }] }) });
+        const args = { parentId: 'artist', parentType: 'MusicArtist', limit: 1 };
+        return source.browse(args, mixed.host).then(page => {
+            check(page.items[0].id === 'album' && !page.exhausted, 'albums come first');
+            return source.browse(Object.assign({ cursor: page.cursor }, args), mixed.host);
+        }).then(page => check(page.items[0].id === 'song' && page.exhausted, 'songs follow the last album'));
     });
 }
+
 
 function playlistBrowse() {
     const source = account('ua', 't');

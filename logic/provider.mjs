@@ -266,6 +266,29 @@ export function createSource(configuration, sourceHost) {
         });
     }
 
+    // An artist may exist only in song tags. Walk albums first, then
+    // tracks, with a separate server offset for each query.
+    function artistItems(host, args) {
+        function songs(cursor) {
+            return list(host, userPath('/Items'), { limit: args.limit, cursor: cursor },
+                { Recursive: true, ArtistIds: args.parentId, IncludeItemTypes: 'Audio',
+                    SortBy: 'Album,ParentIndexNumber,IndexNumber,SortName' }).then(page => {
+                page.total = null;
+                if (!page.exhausted)
+                    page.cursor = 'songs:' + page.cursor;
+                return page;
+            });
+        }
+        if (typeof args.cursor === 'string' && args.cursor.startsWith('songs:'))
+            return songs(args.cursor.slice(6));
+        return list(host, userPath('/Items'), args,
+            { Recursive: true, ArtistIds: args.parentId, IncludeItemTypes: 'MusicAlbum', SortBy: 'SortName' }).then(page => {
+            if (page.exhausted && !page.items.length)
+                return songs('0');
+            return { items: page.items, total: null, cursor: page.exhausted ? 'songs:0' : page.cursor, exhausted: false };
+        });
+    }
+
     function info(host, base) {
         return request(host, 'GET', '/System/Info/Public', {}, undefined, base).then(result => {
             // Jellyfin still answers under /emby; it has its own provider.
@@ -501,8 +524,7 @@ export function createSource(configuration, sourceHost) {
         })),
         browse: (args, host) => {
             if (args.parentType === 'MusicArtist' && args.parentId)
-                return list(host, userPath('/Items'), args, { Recursive: true, ArtistIds: args.parentId,
-                    IncludeItemTypes: 'MusicAlbum,Audio', SortBy: 'SortName' }, true);
+                return artistItems(host, args);
             if (args.parentType === 'Playlist')
                 return list(host, '/Playlists/' + segment(args.parentId) + '/Items', args, {}, true);
             const filters = args.filters || {};
