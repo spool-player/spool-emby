@@ -412,6 +412,19 @@ function watchStateContracts() {
         });
 }
 
+function playlistBrowse() {
+    const source = account('ua', 't');
+    const fixture = server({ 'GET /Playlists/list/Items': { TotalRecordCount: 5, Items: [
+        { Id: 'z', PlaylistItemId: 'first' }, { Id: 'a', PlaylistItemId: 'middle' }, { Id: 'z', PlaylistItemId: 'last' }
+    ] } });
+    return source.browse({ parentId: 'list', parentType: 'Playlist', offset: 1, limit: 3 }, fixture.host).then(page => {
+        const url = fixture.calls[fixture.calls.length - 1].url;
+        check(page.items.map(row => row.id).join() === 'z,a,z' && page.items.map(row => row.entryId).join() === 'first,middle,last'
+            && page.seekable && page.cursor === '4' && /StartIndex=1/.test(url) && /Limit=3/.test(url)
+            && !/SortBy|SortOrder|ParentId/.test(url), 'playlist order, duplicates and paging');
+    });
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -487,7 +500,7 @@ export function run() {
     });
 
     step = 'browse';
-    return Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)])
+    return playlistBrowse().then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
             check(page.total === 3 && !page.exhausted && page.cursor === '1', 'paging from TotalRecordCount');
