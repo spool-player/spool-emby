@@ -413,7 +413,26 @@ function watchStateContracts() {
 }
 
 function datedPlay() {
-    const source = account('ua', 't');
+    const started = account('ua', 't');
+    const online = server({
+        'POST /Sessions/Playing': call => respond({}, call.body.ItemId === 'song' ? 503 : 200),
+        'POST /Sessions/Playing/Stopped': () => respond({}, 503),
+        'POST /Users/ua/PlayedItems/film': {},
+        'POST /Users/ua/PlayedItems/episode': {}
+    });
+    const report = (itemId, event) => started.report({ itemId, event, positionTicks: '0' }, online.host);
+    const complete = itemId => started.played({ itemId, value: true, deviceAt: Date.now() }, online.host);
+    return report('film', 'start').then(() => complete('film'))
+        .then(() => report('episode', 'start'))
+        .then(() => fails(() => report('episode', 'stop'), 'http_503'))
+        .then(() => complete('episode'))
+        .then(() => check(online.calls.filter(c => c.path.includes('PlayedItems') && !c.url.includes('DatePlayed')).length === 2,
+            'accepted starts count once even if the connection breaks before stop'))
+        .then(() => fails(() => report('song', 'start'), 'http_503'))
+        .then(() => offlinePlay(started));
+}
+
+function offlinePlay(source) {
     let last;
     const fixture = server({
         'GET /Users/ua/Items/song': () => Promise.resolve({ status: 200, headers: { date: 'Wed, 01 Jan 2025 12:00:00 GMT' },
