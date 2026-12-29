@@ -494,6 +494,9 @@ export function createSource(configuration, sourceHost) {
                 collectionType: text(row.CollectionType), posterTag: text((row.ImageTags || {}).Primary) }))
         })),
         browse: (args, host) => {
+            if (args.parentType === 'MusicArtist' && args.parentId)
+                return list(host, userPath('/Items'), args, { Recursive: true, ArtistIds: args.parentId,
+                    IncludeItemTypes: 'MusicAlbum,Audio', SortBy: 'SortName' }, true);
             if (args.parentType === 'Playlist')
                 return list(host, '/Playlists/' + segment(args.parentId) + '/Items', args, {}, true);
             const filters = args.filters || {};

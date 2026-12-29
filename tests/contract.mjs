@@ -412,6 +412,16 @@ function watchStateContracts() {
         });
 }
 
+function artistBrowse() {
+    const source = account('ua', 't');
+    const fixture = server({ 'GET /Users/ua/Items': { Items: [{ Id: 'song' }], TotalRecordCount: 1 } });
+    return source.browse({ parentId: 'guest', parentType: 'MusicArtist' }, fixture.host).then(page => {
+        const url = decodeURIComponent(fixture.calls[0].url);
+        check(/ArtistIds=guest/.test(url) && /IncludeItemTypes=MusicAlbum,Audio/.test(url) && !/ParentId=/.test(url)
+            && page.items[0].id === 'song', 'find tagged artists without a physical folder');
+    });
+}
+
 function playlistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Playlists/list/Items': { TotalRecordCount: 5, Items: [
@@ -500,7 +510,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
+    return playlistBrowse().then(artistBrowse).then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
             check(page.total === 3 && !page.exhausted && page.cursor === '1', 'paging from TotalRecordCount');
