@@ -149,9 +149,11 @@ export function connect(host, url, headers, invalidatePolicy, outboundEnabled = 
             return;
         }
         const opened = socket;
+        let announced = false;
         socket.onopen = () => {
-            if (stopped || socket !== opened)
+            if (announced || stopped || socket !== opened)
                 return;
+            announced = true;
             if (invalidatePolicy)
                 invalidatePolicy();
             const reconnected = connected || failures > 0;

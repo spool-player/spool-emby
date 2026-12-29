@@ -709,6 +709,7 @@ export function run() {
             return Promise.resolve().then(() => null).then(() => {
                 check(sockets.length === 2, 'dropped Emby socket reconnects');
                 sockets[1].onopen();
+                sockets[1].onopen(); // A repeated callback is still the same connection.
                 const stale = socketEvents.filter(e => e[0] === 'userStateStale');
                 check(stale.length === 1 && JSON.stringify(stale[0][1]) === '{}',
                     'reconnecting after a break emits userStateStale');
