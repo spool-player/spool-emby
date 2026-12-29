@@ -41,8 +41,15 @@ export function createLiveTv({ request, list, page, userPath, userId }) {
                 return false;
             return request(host, 'GET', '/LiveTv/Channels', { UserId: userId, Limit: 1, AddCurrentProgram: false,
                 EnableImages: false, EnableUserData: false })
-                .then(result => Number.isSafeInteger(result.TotalRecordCount) && result.TotalRecordCount > 0
-                    || rows(result).length > 0);
+                .then(result => {
+                    if (Array.isArray(result.Items) && result.Items.length)
+                        return true;
+                    if (Number.isSafeInteger(result.TotalRecordCount) && result.TotalRecordCount >= 0)
+                        return result.TotalRecordCount > 0;
+                    if (Array.isArray(result.Items))
+                        return false;
+                    throw new Error('invalid_response');
+                });
         });
     }
 

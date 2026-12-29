@@ -90,6 +90,44 @@ function offering() {
     });
 }
 
+function recovery() {
+    let lineup = null;
+    const fixture = emby({ 'GET /Users/u': { Id: 'u', Policy: {} },
+        'GET /LiveTv/Channels': () => lineup ? respond(lineup) : respond({}, 503) });
+    const waits = [];
+    let wake;
+    const socket = { send: () => {}, close: () => {} };
+    fixture.host.socket = () => socket;
+    fixture.host.delay = ms => new Promise(resolve => {
+        if (ms < 30000) {
+            waits.push(ms);
+            wake = resolve;
+        }
+    });
+    const tv = source(fixture);
+    return settle().then(() => {
+        check(waits.length === 1 && waits[0] > 0, 'first probe failure schedules a retry');
+        wake();
+        return settle();
+    }).then(() => {
+        check(waits.length === 2 && waits[1] > waits[0], 'successive failures back off');
+        lineup = { Items: [{ Id: 'one' }] };
+        wake();
+        return settle();
+    }).then(() => {
+        check(tv.describe().capabilities.liveTv, 'initial failure recovers without a socket event');
+        lineup = null;
+        socket.onopen();
+        return settle();
+    }).then(() => {
+        check(tv.describe().capabilities.liveTv && offered(fixture).length === 1, 'transient failure keeps the offer');
+        lineup = { Items: [] };
+        wake();
+        return settle();
+    }).then(() => check(!tv.describe().capabilities.liveTv && offered(fixture).length === 2,
+        'confirmed empty lineup withdraws the offer'));
+}
+
 function lineup() {
     step = 'lineup';
     const fixture = emby({
@@ -336,7 +374,7 @@ function livePlayback() {
 }
 
 export function liveTvContracts() {
-    return offering().then(lineup).then(guideWindows).then(onNowAndRange)
+    return offering().then(recovery).then(lineup).then(guideWindows).then(onNowAndRange)
         .then(() => retryCleanup('tuner')).then(() => retryCleanup('encoding')).then(() => retryCleanup('report'))
         .then(unusedTuners).then(livePlayback);
 }

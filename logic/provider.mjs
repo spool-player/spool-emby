@@ -188,15 +188,25 @@ export function createSource(configuration, sourceHost) {
             current.liveTv = true;
         return current;
     }
+    let liveCheck = 0;
     function refreshLiveTv() {
         if (capabilities['liveTv'] !== true || !server || !token || !userId)
             return;
-        liveTv.available(sourceHost).then(available => available, () => false).then(available => {
-            if (available === liveOffered)
+        const check = ++liveCheck;
+        function probe(wait) {
+            if (check !== liveCheck)
                 return;
-            liveOffered = available;
-            sourceHost.emit('capabilitiesChanged', { capabilities: offers() });
-        });
+            liveTv.available(sourceHost).then(available => {
+                if (check !== liveCheck || available === liveOffered)
+                    return;
+                liveOffered = available;
+                sourceHost.emit('capabilitiesChanged', { capabilities: offers() });
+            }, () => {
+                if (check === liveCheck && wait <= 16000 && sourceHost.delay)
+                    sourceHost.delay(wait).then(() => probe(wait * 2), () => {});
+            });
+        }
+        probe(2000);
     }
 
     function headers(withToken) {
@@ -742,6 +752,7 @@ export function createSource(configuration, sourceHost) {
                 .map(row => ({ id: itemId(row.Id), title: text(row.Name) })) })),
 
         signOut: (args, host) => {
+            ++liveCheck;
             if (disconnect)
                 disconnect();
             return request(host, 'POST', '/Sessions/Logout').then(() => ({}), () => ({}));
