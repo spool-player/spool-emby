@@ -626,7 +626,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(audioConversion)
+    return playlistBrowse().then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
@@ -857,7 +857,7 @@ export function run() {
             });
         }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts)
-        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts).then(datedPlay).then(recoveredPlay)
+        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
         .then(liveTvContracts).then(relatedMediaContracts).then(catalogueContracts);
 }
 
