@@ -412,11 +412,39 @@ function watchStateContracts() {
         });
 }
 
+function recoveredPlay() {
+    const source = account('ua', 't');
+    const end = Date.UTC(2025, 0, 1, 12);
+    // A fresh source cannot remember a start after a restart or a lost reply.
+    function finish(type, ticks, secondsAgo, dated) {
+        const raw = { Type: type, RunTimeTicks: ticks,
+            UserData: { LastPlayedDate: new Date(end - secondsAgo * 1000).toISOString() } };
+        const fixture = server({
+            'GET /Users/ua/Items/song': () => Promise.resolve({ status: 200, headers: { date: new Date(end).toUTCString() },
+                receivedAt: end, body: JSON.stringify(raw) }),
+            'POST /Users/ua/PlayedItems/song': {}
+        });
+        return source.played({ itemId: 'song', value: true, deviceAt: end }, fixture.host).then(() => {
+            const marks = fixture.calls.filter(call => call.method === 'POST');
+            check(marks.length === 1 && marks[0].url.includes('DatePlayed=') === dated,
+                'count only starts outside the playback window for ' + type + ' at ' + secondsAgo + ' seconds');
+        });
+    }
+    return finish('Audio', 1000000000, 110, false)
+        .then(() => finish('Audio', 1000000000, 111, true))
+        .then(() => finish('Audio', 0, 660, false))
+        .then(() => finish('Audio', undefined, 661, true))
+        .then(() => finish('Movie', undefined, 15840, false))
+        .then(() => finish('Movie', undefined, 15841, true));
+}
+
 function datedPlay() {
     const started = account('ua', 't');
+    let offline = false;
     const online = server({
-        'POST /Sessions/Playing': call => respond({}, call.body.ItemId === 'song' ? 503 : 200),
+        'POST /Sessions/Playing': () => respond({}, offline ? 503 : 200),
         'POST /Sessions/Playing/Stopped': () => respond({}, 503),
+        'POST /Users/ua/PlayedItems/song': {},
         'POST /Users/ua/PlayedItems/film': {},
         'POST /Users/ua/PlayedItems/episode': {}
     });
@@ -428,6 +456,13 @@ function datedPlay() {
         .then(() => complete('episode'))
         .then(() => check(online.calls.filter(c => c.path.includes('PlayedItems') && !c.url.includes('DatePlayed')).length === 2,
             'accepted starts count once even if the connection breaks before stop'))
+        // A later download can finish without any start report.
+        .then(() => report('song', 'start'))
+        .then(() => complete('song'))
+        .then(() => offlinePlay(started))
+        // An unfinished start must also expire if the next start fails.
+        .then(() => report('song', 'start'))
+        .then(() => { offline = true; })
         .then(() => fails(() => report('song', 'start'), 'http_503'))
         .then(() => offlinePlay(started));
 }
@@ -437,15 +472,17 @@ function offlinePlay(source) {
     const fixture = server({
         'GET /Users/ua/Items/song': () => Promise.resolve({ status: 200, headers: { date: 'Wed, 01 Jan 2025 12:00:00 GMT' },
             receivedAt: Date.UTC(2025, 0, 1, 13), body: JSON.stringify({ Id: 'song', UserData: { LastPlayedDate: last } }) }),
-        'POST /Users/ua/PlayedItems/song': call => {
-            check(/DatePlayed=20250101113000/.test(call.url), 'use server clock and original finish time');
+        'POST /Users/ua/PlayedItems/song': () => {
             last = '2025-01-01T11:30:00.0000000Z';
             return respond({});
         }
     });
     const finish = () => source.played({ itemId: 'song', value: true, deviceAt: Date.UTC(2025, 0, 1, 12, 30) }, fixture.host);
-    return finish().then(finish).then(() => check(fixture.calls.filter(call => call.method === 'POST').length === 1,
-        'retrying an acknowledged finish does not increment twice'));
+    return finish().then(finish).then(() => {
+        const marks = fixture.calls.filter(call => call.method === 'POST');
+        check(marks.length === 1, 'retrying an acknowledged finish does not increment twice');
+        check(marks[0].url.includes('DatePlayed=20250101113000'), 'use server clock and original offline finish time');
+    });
 }
 
 function audioConversion() {
@@ -589,7 +626,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(datedPlay).then(audioConversion)
+    return playlistBrowse().then(artistBrowse).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
@@ -820,7 +857,7 @@ export function run() {
             });
         }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts)
-        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
+        .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts).then(datedPlay).then(recoveredPlay)
         .then(liveTvContracts).then(relatedMediaContracts).then(catalogueContracts);
 }
 
