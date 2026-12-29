@@ -412,6 +412,23 @@ function watchStateContracts() {
         });
 }
 
+function datedPlay() {
+    const source = account('ua', 't');
+    let last;
+    const fixture = server({
+        'GET /Users/ua/Items/song': () => Promise.resolve({ status: 200, headers: { date: 'Wed, 01 Jan 2025 12:00:00 GMT' },
+            receivedAt: Date.UTC(2025, 0, 1, 13), body: JSON.stringify({ Id: 'song', UserData: { LastPlayedDate: last } }) }),
+        'POST /Users/ua/PlayedItems/song': call => {
+            check(/DatePlayed=20250101113000/.test(call.url), 'use server clock and original finish time');
+            last = '2025-01-01T11:30:00.0000000Z';
+            return respond({});
+        }
+    });
+    const finish = () => source.played({ itemId: 'song', value: true, deviceAt: Date.UTC(2025, 0, 1, 12, 30) }, fixture.host);
+    return finish().then(finish).then(() => check(fixture.calls.filter(call => call.method === 'POST').length === 1,
+        'retrying an acknowledged finish does not increment twice'));
+}
+
 function artistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Users/ua/Items': { Items: [{ Id: 'song' }], TotalRecordCount: 1 } });
@@ -510,7 +527,8 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(artistBrowse).then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
+    return playlistBrowse().then(artistBrowse).then(datedPlay)
+        .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
             check(page.total === 3 && !page.exhausted && page.cursor === '1', 'paging from TotalRecordCount');

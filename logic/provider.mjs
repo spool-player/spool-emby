@@ -2,7 +2,7 @@
 // Emby for Spool: one source per signed-in user.
 
 import { collectionTypes, container, detailFields, fields, item as mapItem, mediaSources, page as mapPage, rows,
-    segments, stream, ticks, tracks, trickplay, videoStreams } from './items.mjs';
+    segments, stream, ticks, time, tracks, trickplay, videoStreams } from './items.mjs';
 import { canCopySource, deviceProfile, maxBitrate } from './profile.mjs';
 import { connect, remoteCommands } from './events.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
@@ -222,13 +222,17 @@ export function createSource(configuration, sourceHost) {
 
     // Every API path lives under /emby. `base` lets sign-in talk to a server
     // before the account exists.
-    function request(host, method, path, parameters, body, base) {
+    function request(host, method, path, parameters, body, base, clock) {
         const suffix = query(parameters || {});
         return http(host, (base || server) + '/emby' + path + (suffix ? '?' + suffix : ''), {
             method: method, headers: headers(!base), body: body === undefined ? '' : wireJson(body)
         }).then(response => {
             if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599)
                 throw new Error('network_error');
+            if (clock) {
+                clock.now = time(response.headers && response.headers.date);
+                clock.receivedAt = response.receivedAt;
+            }
             if (response.status < 200 || response.status >= 300) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
@@ -711,8 +715,26 @@ export function createSource(configuration, sourceHost) {
 
         favorite: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
             userPath('/FavoriteItems/' + segment(args.itemId))).then(() => ({})),
-        played: (args, host) => request(host, args.value ? 'POST' : 'DELETE',
-            userPath('/PlayedItems/' + segment(args.itemId))).then(() => ({})),
+        played: (args, host) => {
+            const itemId = segment(args.itemId);
+            const mark = parameters => request(host, args.value ? 'POST' : 'DELETE',
+                userPath('/PlayedItems/' + itemId), parameters).then(() => ({}));
+            if (!args.value || !Number.isSafeInteger(args.deviceAt) || args.deviceAt <= 0)
+                return mark();
+            // Dated marks increment the count. Read back before a retry, and
+            // avoid overwriting a later play from another device.
+            const clock = {};
+            return request(host, 'GET', userPath('/Items/' + itemId), { EnableUserData: true }, undefined, undefined, clock).then(raw => {
+                const now = clock.now || Date.now();
+                const sampled = clock.now && Number.isSafeInteger(clock.receivedAt) && clock.receivedAt > 0;
+                const age = (sampled ? clock.receivedAt : Date.now()) - args.deviceAt;
+                const at = now - Math.max(0, Math.floor(age / 1000)) * 1000;
+                // HTTP Date and DatePlayed both have one-second precision.
+                if (time(raw.UserData && raw.UserData.LastPlayedDate) >= at - 1000)
+                    return {};
+                return mark({ DatePlayed: new Date(at).toISOString().slice(0, 19).replace(/[-:T]/g, '') });
+            });
+        },
         progress: (args, host) => request(host, 'POST', userPath('/Items/' + segment(args.itemId) + '/UserData'), {},
             { PlaybackPositionTicks: tickInteger(args.positionTicks) }).then(() => ({})),
 
