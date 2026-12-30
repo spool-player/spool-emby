@@ -1005,6 +1005,18 @@ function qualityContract() {
     check(profile.MaxStaticBitrate === 500000 && profile.MaxStreamingBitrate === 500000,
         'a sub-megabit explicit ceiling is never rounded up');
     check(!profile.TranscodingProfiles.some(p => p.Type === 'Video'), 'no forbidden h264 fallback for a vp8-only device');
+    // Emby keeps the place of .mp4 pieces in their start piece alone and writes that
+    // anew after every jump, so a player that has the old one waits for good.
+    const converted = args => deviceProfile(args, false).TranscodingProfiles.filter(p => p.Type === 'Video');
+    [{}, { restrictVideoCodecs: true, videoCodecs: ['h264', 'hevc', 'av1', 'vp9'] }].forEach(args => {
+        const offers = converted(args);
+        check(offers.length === 1 && offers[0].Protocol === 'hls' && offers[0].Container === 'ts',
+            'converted video can be resumed and sought in');
+        check(offers[0].VideoCodec === 'hevc,h264', 'AV1 and VP9, which .ts cannot carry, are converted');
+        check(offers[0].AudioCodec === 'aac,ac3,eac3,mp3', 'only sound that Emby copies into .ts is asked for');
+    });
+    check(converted({ restrictVideoCodecs: true, videoCodecs: ['h264', 'vp9'] })[0].VideoCodec === 'h264',
+        'a device without HEVC is not sent it');
     check(profile.CodecProfiles[0].Conditions[0].IsRequired, 'unknown height cannot defeat a ceiling');
     const video = { Id: 'edition', Bitrate: 8000000, SupportsDirectPlay: true, SupportsDirectStream: true,
         Container: 'mkv', MediaStreams: [{ Index: 0, Type: 'Video', Codec: 'hevc', Height: 2160 }] };
