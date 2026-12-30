@@ -625,7 +625,7 @@ export function run() {
         ParentBackdropImageTags: ['unknown'] }, { artworkOwners: true });
     check(!ownerless.thumbTag && !ownerless.backdropTag, 'unknown parent ownership cannot create a child image URL');
     step = 'server address';
-    check(normalizeServer('emby.local') === 'https://emby.local', 'a bare DNS host tries HTTPS first');
+    check(normalizeServer('emby.example') === 'https://emby.example', 'a bare DNS host tries HTTPS first');
     check(normalizeServer('https://emby.example/emby/') === 'https://emby.example', 'the /emby suffix goes');
     check(normalizeServer('http://emby.local:9000') === 'http://emby.local:9000', 'an explicit port stays');
     check(normalizeServer('https://server?api_key=secret') === 'https://server', 'query credentials never reach the server');
@@ -832,7 +832,7 @@ export function run() {
                     : respond({}, 401)
             });
             return login.probe({ server: 'emby.local' }, setup.host).then(found => {
-                check(found.server === 'https://emby.local' && found.name === 'Home', 'probe finds the server');
+                check(found.server === 'http://emby.local:8096' && found.name === 'Home', 'probe finds the server');
                 check(found.users[0].hasPassword === false, 'public users');
                 check(!setup.calls[0].options.headers['X-Emby-Token'], 'no token before sign-in');
                 return fails(() => login.authenticate({ server: 'emby.local', username: 'Ann', password: 'wrong' },
@@ -842,7 +842,7 @@ export function run() {
                     check(result.account === 'u1@server-id' && result.group === 'server-id', 'account identity');
                     check(result.label === 'Ann' && result.detail === 'Home', 'account label');
                     check(result.configuration.token === 'new-token'
-                        && result.configuration.server === 'https://emby.local', 'configuration');
+                        && result.configuration.server === 'http://emby.local:8096', 'configuration');
                     const jellyfin = server({ 'GET /System/Info/Public': { Id: 'j', ProductName: 'Jellyfin Server' } });
                     return fails(() => login.probe({ server: 'jf.local' }, jellyfin.host), 'not_emby');
                 });
@@ -1092,6 +1092,9 @@ function baselineRepairs() {
         step = 'discovery addresses';
         const source = createSource({}, { device: device });
         const candidates = input => source.serverCandidates({ server: input }).servers.join('|');
+        for (const name of ['nas', 'nas.local', 'nas.lan', 'nas.home', 'nas.internal', '100.64.0.5', '100.127.255.255'])
+            check(normalizeServer(name) === 'http://' + name + ':8096', 'home names try the server port first');
+        check(normalizeServer('100.128.0.1') === 'https://100.128.0.1', 'outside carrier NAT stays HTTPS first');
         for (const suffix of ['/web/index.html#!/home.html', '/web/#/home', '/web/', '/web/index.html', '?q=1', '#fragment'])
             check(normalizeServer('https://media.example/base' + suffix) === 'https://media.example/base',
                 'browser addresses keep the server prefix');

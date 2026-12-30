@@ -113,8 +113,11 @@ function serverCandidates(input) {
         return [address(parts.scheme, parts.port)];
     const host = parts.host.toLowerCase();
     const ipv4 = host.split('.').map(Number);
-    const local = host === 'localhost' || host === '[::1]' || /^\[f[cd]/.test(host) || /^\[fe[89ab]/.test(host)
+    const name = host.replace(/\.$/, '');
+    const local = (!name.includes('.') && !name.includes(':')) || /\.(localhost|local|lan|home|internal)$/.test(name)
+        || host === '[::1]' || /^\[f[cd]/.test(host) || /^\[fe[89ab]/.test(host)
         || (literalAddress(host) && (ipv4[0] === 10 || ipv4[0] === 127
+            || (ipv4[0] === 100 && ipv4[1] >= 64 && ipv4[1] <= 127)
             || (ipv4[0] === 192 && ipv4[1] === 168) || (ipv4[0] === 172 && ipv4[1] >= 16 && ipv4[1] <= 31)
             || (ipv4[0] === 169 && ipv4[1] === 254)));
     const https = address('https', parts.port);
