@@ -77,7 +77,12 @@ function start(args) {
 }
 
 function serverParts(input) {
-    const address = text(input).trim().replace(/\/+$/, '').replace(/\/emby$/i, '');
+    let address = text(input).trim().split(/[?#]/, 1)[0].replace(/\/+$/, '');
+    if (/^https?\/\//i.test(address))
+        throw new Error('invalid_server');
+    address = address.replace(/^((?:https?:\/\/)?[^/]+.*?)\/web(?:\/index\.html)?$/i, '$1').replace(/\/emby$/i, '');
+    if (/^[0-9a-f]*:[0-9a-f]*:[0-9a-f:]*$/i.test(address))
+        address = '[' + address + ']';
     const explicit = /^[a-z][a-z0-9+.-]*:\/\//i.test(address);
     const parts = /^(https?):\/\/(\[[0-9a-f:]+\]|[a-z0-9_][a-z0-9_.-]*)(:\d+)?(\/[^?#\\\s]*)?$/i
         .exec(explicit ? address : 'https://' + address);

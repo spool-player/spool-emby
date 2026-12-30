@@ -628,9 +628,10 @@ export function run() {
     check(normalizeServer('emby.local') === 'https://emby.local', 'a bare DNS host tries HTTPS first');
     check(normalizeServer('https://emby.example/emby/') === 'https://emby.example', 'the /emby suffix goes');
     check(normalizeServer('http://emby.local:9000') === 'http://emby.local:9000', 'an explicit port stays');
+    check(normalizeServer('https://server?api_key=secret') === 'https://server', 'query credentials never reach the server');
     check(normalizeServer('[::1]') === 'http://[::1]:8096', 'IPv6 gets the default port');
     check(normalizeServer('http://proxy.example/media/emby') === 'http://proxy.example/media', 'proxy base path stays');
-    for (const address of ['', 'ftp://server', 'https://name:password@server', 'https://server?api_key=secret',
+    for (const address of ['', 'ftp://server', 'https://name:password@server',
         'https://server:99999', 'https://server\\@elsewhere']) {
         let rejected = false;
         try {
@@ -1091,6 +1092,13 @@ function baselineRepairs() {
         step = 'discovery addresses';
         const source = createSource({}, { device: device });
         const candidates = input => source.serverCandidates({ server: input }).servers.join('|');
+        for (const suffix of ['/web/index.html#!/home.html', '/web/#/home', '/web/', '/web/index.html', '?q=1', '#fragment'])
+            check(normalizeServer('https://media.example/base' + suffix) === 'https://media.example/base',
+                'browser addresses keep the server prefix');
+        check(normalizeServer('fd00::5') === 'http://[fd00::5]:8096', 'bare IPv6 gets brackets');
+        let rejected = false;
+        try { candidates('https//media.example'); } catch (error) { rejected = error.message === 'invalid_server'; }
+        check(rejected, 'a misspelled scheme is not a server');
         check(candidates('media.example/base/emby') === 'https://media.example/base|http://media.example:8096/base|http://media.example/base',
             'DNS fallback preserves the reverse-proxy path');
         check(candidates('media.example:9000/base') === 'https://media.example:9000/base|http://media.example:9000/base',
