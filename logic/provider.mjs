@@ -240,7 +240,10 @@ export function createSource(configuration, sourceHost) {
                 if (response.status === 401 || response.status === 403)
                     catalogue.invalidate();
                 host.log('warn', 'Emby API request failed', { status: response.status, method: method });
-                throw new Error('http_' + response.status);
+                const error = new Error('http_' + response.status);
+                if (response.location && [301, 302, 307, 308].includes(response.status))
+                    error.redirect = response.location;
+                throw error;
             }
             try {
                 const result = response.body ? JSON.parse(response.body) : null;
@@ -516,7 +519,11 @@ export function createSource(configuration, sourceHost) {
                     server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version),
                     users: records(users).filter(u => itemId(u.Id)).map(u => ({ id: itemId(u.Id), name: text(u.Name),
                         hasPassword: u.HasPassword !== false }))
-                }), () => ({ server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version), users: [] })));
+                }), () => ({ server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version), users: [] }))).catch(error => {
+                if (error.redirect)
+                    return { redirect: error.redirect };
+                throw error;
+            });
         },
         authenticate: (args, host) => {
             const base = normalizeServer(args.server);
