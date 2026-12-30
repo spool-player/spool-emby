@@ -729,6 +729,7 @@ export function createSource(configuration, sourceHost) {
                     audioStreamIndex: sent.audio, subtitleStreamIndex: sent.subtitle,
                     segments: live ? [] : segments(Array.isArray(source.Chapters) ? { Chapters: source.Chapters,
                         RunTimeTicks: ticks(source.RunTimeTicks) || (sameEdition && raw.RunTimeTicks) } : sameEdition ? raw : null),
+                    segmentsVariantId: id(source.Id),
                     trickplay: preview }, live ? { live: true } : playbackMetadata(source, playMethod === 'DirectPlay'
                         && !source.IsInfiniteStream && !source.LiveStreamId));
                 // Seek on the complete HLS playlist. A progressive conversion

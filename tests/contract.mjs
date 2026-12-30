@@ -774,6 +774,7 @@ export function run() {
                 && result.segments[0].startTicks === '100' && result.segments[0].endTicks === '900'
                 && result.segments[1].type === 'Outro' && result.segments[1].endTicks === '72000000000',
                 'intro and credits from chapter markers');
+            check(result.segmentsVariantId === 'theatrical', 'they name the version they belong to');
             return a.resolve({ itemId: 'film', variantId: 'extended', positionTicks: '0' }, emby.host);
         }).then(result => {
             check(result.playMethod === 'Transcode'
