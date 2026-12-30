@@ -235,9 +235,10 @@ export function createSource(configuration, sourceHost) {
     // before the account exists.
     function request(host, method, path, parameters, body, base, clock) {
         const suffix = query(parameters || {});
-        return http(host, (base || server) + '/emby' + path + (suffix ? '?' + suffix : ''), {
+        const send = () => http(host, (base || server) + '/emby' + path + (suffix ? '?' + suffix : ''), {
             method: method, headers: headers(!base), body: body === undefined ? '' : wireJson(body)
-        }).then(response => {
+        });
+        const read = response => {
             if (!response || !Number.isInteger(response.status) || response.status < 100 || response.status > 599)
                 throw new Error('network_error');
             if (clock) {
@@ -261,7 +262,9 @@ export function createSource(configuration, sourceHost) {
                     return result;
             } catch (error) {} // Native and JS parse diagnostics can contain server-controlled text.
             throw new Error('invalid_response');
-        });
+        };
+        // When a player drops its stream, Emby can cancel the query of another request and answer that one 500.
+        return send().then(response => method === 'GET' && response && response.status === 500 ? send().then(read) : read(response));
     }
 
     function list(host, path, args, parameters, positional = false) {

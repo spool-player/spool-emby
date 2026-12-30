@@ -412,6 +412,25 @@ function watchStateContracts() {
         });
 }
 
+// Emby cancels an unrelated query when a player drops its stream, and answers that one 500.
+function interruptedRead() {
+    const source = account('ua', 't');
+    let failures = 1;
+    const fixture = server({
+        'GET /Users/ua/Items/film': () => failures-- > 0 ? respond('not an error', 500) : respond({ Id: 'film', Name: 'Film', Type: 'Movie' }),
+        'POST /Users/ua/PlayedItems/film': () => respond({}, 500)
+    });
+    const reads = () => fixture.calls.filter(call => call.path === '/Users/ua/Items/film').length;
+    return source.details({ itemId: 'film' }, fixture.host).then(result => {
+        check(result.item.title === 'Film' && reads() === 2, 'an interrupted read is asked again');
+        failures = 2;
+        return fails(() => source.details({ itemId: 'film' }, fixture.host), 'http_500');
+    }).then(() => {
+        check(reads() === 4, 'and only once');
+        return fails(() => source.played({ itemId: 'film', value: true }, fixture.host), 'http_500');
+    }).then(() => check(fixture.calls.filter(call => call.method === 'POST').length === 1, 'a write is never repeated'));
+}
+
 function recoveredPlay() {
     const source = account('ua', 't');
     const end = Date.UTC(2025, 0, 1, 12);
@@ -710,7 +729,7 @@ export function run() {
     return fails(() => probe.probe({ server: 'https://media.example' }, redirectHost), 'http_302').then(() =>
         probe.probe({ server: 'https://media.example', reportRedirect: true }, redirectHost)
     ).then(result => check(result.redirect === 'https://other.example/' && probes === 2,
-        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(folderBrowse).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(folderBrowse).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(interruptedRead).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
