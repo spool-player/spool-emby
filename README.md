@@ -338,6 +338,8 @@ Release **0.1.18** needs Spool 0.12.0 or later. It adds:
 
 - **Download in browser** on supported desktops. The link includes your reusable sign-in
   key. Spool asks before opening it.
+- Video that Emby converts or repackages can be resumed and sought in. Before, it kept
+  buffering for good.
 - Spool says why a download is refused.
 - Songs above your quality limit play in a form you can seek in.
 - Albums open in disc and track order. Search finds more series.
