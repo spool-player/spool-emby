@@ -565,9 +565,11 @@ export function createSource(configuration, sourceHost) {
                 return list(host, '/Playlists/' + segment(args.parentId) + '/Items', args, {}, true);
             // A collection's order is the server's, unless another is asked for.
             const ordered = args.parentType === 'BoxSet' && !args.sortBy;
+            // Without the numbers an album would open by the titles of its songs.
+            const order = args.collectionType ? 'SortName' : 'ParentIndexNumber,IndexNumber,SortName';
             const filters = args.filters || {};
             const parameters = { ParentId: args.parentId, Recursive: args.recursive !== false,
-                IncludeItemTypes: collectionTypes[args.collectionType], SortBy: args.sortBy || (ordered ? '' : 'SortName'),
+                IncludeItemTypes: collectionTypes[args.collectionType], SortBy: args.sortBy || (ordered ? '' : order),
                 SortOrder: args.sortOrder || (ordered ? '' : 'Ascending'), Genres: args.genre, Studios: args.studio };
             for (const key of browseFilters) {
                 const value = filters[key];

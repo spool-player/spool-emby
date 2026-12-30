@@ -510,6 +510,20 @@ function audioConversion() {
         'progressive audio starts at the negotiated position'));
 }
 
+function folderBrowse() {
+    const source = account('ua', 't');
+    let sorted;
+    const fixture = server({ 'GET /Users/ua/Items': call => {
+        sorted = /[?&]SortBy=([^&]*)/.exec(decodeURIComponent(call.url));
+        sorted = sorted ? sorted[1] : '';
+        return respond({ Items: [], TotalRecordCount: 0 });
+    } });
+    // Emby's SortName of a song is its bare title.
+    return source.browse({ parentId: 'album', recursive: false, limit: 1 }, fixture.host).then(() => {
+        check(sorted === 'ParentIndexNumber,IndexNumber,SortName', 'an album opens in disc and track order');
+    });
+}
+
 function artistBrowse() {
     const source = account('ua', 't');
     const fixture = server({ 'GET /Users/ua/Items': call => {
@@ -562,8 +576,8 @@ function collectionOrder() {
         return asked({ parentType: 'BoxSet', sortBy: 'PremiereDate', sortOrder: 'Descending' });
     }).then(url => {
         check(url.includes('SortBy=PremiereDate') && url.includes('SortOrder=Descending'), 'an order asked for wins');
-        return asked({});
-    }).then(url => check(url.includes('SortBy=SortName'), 'every other listing is sorted by name'));
+        return asked({ collectionType: 'movies' });
+    }).then(url => check(url.includes('SortBy=SortName'), 'a library is sorted by name'));
 }
 
 // Random: the server draws anew for every request, the listing must not.
@@ -696,7 +710,7 @@ export function run() {
     return fails(() => probe.probe({ server: 'https://media.example' }, redirectHost), 'http_302').then(() =>
         probe.probe({ server: 'https://media.example', reportRedirect: true }, redirectHost)
     ).then(result => check(result.redirect === 'https://other.example/' && probes === 2,
-        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(folderBrowse).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];
