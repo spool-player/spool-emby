@@ -7,6 +7,7 @@ import "../logic/connect-flow.mjs" as ConnectFlow
 ServerLogin {
     id: root
     serviceName: "Emby"
+    setupContextOperation: "setupContext"
     errorMessages: ({
                         not_emby: "Not an Emby server"
                     })

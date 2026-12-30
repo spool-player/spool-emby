@@ -468,6 +468,8 @@ export function createSource(configuration, sourceHost) {
 
         // Sign-in. These run before the account exists, against `server`
         // given in the arguments, once the screen has allowed that origin.
+        setupContext: () => ({ server: configuration.setupAccount && configuration.setupAccount.server
+            ? normalizeServer(configuration.setupAccount.server) : '' }),
         serverCandidates: args => ({ servers: serverCandidates(args.server) }),
         connectPin: connectLogin.connectPin,
         connectPoll: connectLogin.connectPoll,
