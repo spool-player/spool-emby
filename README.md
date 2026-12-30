@@ -347,8 +347,9 @@ Release **0.1.18** needs Spool 0.12.0 or later. It adds:
 - Live TV returns after a failed check and frees tuners it no longer uses.
 
 With Spool after 0.13.0, playlists, collections and artists show everything in the right
-order, random lists show each title once, skip buttons fit the version that plays, and
-audiobooks (`m4b`) can be saved.
+order, random lists show each title once, skip buttons fit the version that plays,
+audiobooks (`m4b`) can be saved, and what you ticked offline does not undo a newer play on
+another device.
 
 Release **0.1.14** needs a Spool build that knows the `liveTv` capability; older
 builds refuse the package and keep the provider they have. Publish it in the store
