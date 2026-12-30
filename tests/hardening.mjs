@@ -289,7 +289,7 @@ function tracksChaptersAndPreviews() {
             check(!result.trickplay && before === f.calls.filter(c => c.path.endsWith('ThumbnailSet')).length,
                 'disabling seek previews suppresses the request');
             edition.SupportsDirectPlay = false;
-            edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264';
+            edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264&SubtitleStreamIndex=2&SubtitleMethod=Encode';
             edition.MediaStreams[3].DeliveryMethod = 'Encode';
             edition.MediaStreams[4].DeliveryMethod = 'Embed';
             return resolve(f);
@@ -298,19 +298,20 @@ function tracksChaptersAndPreviews() {
             const burned = result.streams.find(track => track.index === 2);
             check(burned && !burned.external && !burned.url && result.subtitleStreamIndex === 2
                 && !result.streams.find(track => track.index === 3).external, 'a burned subtitle retains its source index for Off');
-            edition.TranscodingUrl += '&AudioStreamIndex=7';
+            // Emby says at every row how it would send that track, also when it sends another one or none.
+            edition.TranscodingUrl = '/Videos/film/master.m3u8?VideoCodec=h264&AudioStreamIndex=7';
             return resolve(f, { audioStreamIndex: 1, subtitleStreamIndex: 3 });
         },
         result => {
             const requested = JSON.parse(f.calls.filter(c => c.method === 'POST').pop().args.body);
             check(requested.AudioStreamIndex === 1 && requested.SubtitleStreamIndex === 3
-                && result.audioStreamIndex === 7 && result.subtitleStreamIndex === 2,
-                'the delivered audio index must not hide the only burned subtitle');
+                && result.audioStreamIndex === 7 && result.subtitleStreamIndex === -1,
+                'a picture subtitle nobody asked for is not drawn');
             edition.MediaStreams[4].DeliveryMethod = 'Encode';
             return resolve(f, { subtitleStreamIndex: 3 });
         },
         result => {
-            check(result.subtitleStreamIndex === undefined,
+            check(result.subtitleStreamIndex === -1,
                 'the request is not evidence of delivery');
             edition.MediaStreams[3].DeliveryMethod = 'Embed';
             edition.MediaStreams[4].DeliveryMethod = 'Embed';

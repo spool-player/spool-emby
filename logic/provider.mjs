@@ -399,7 +399,7 @@ export function createSource(configuration, sourceHost) {
         }, Promise.resolve());
     }
 
-    function sentTracks(streams, parameters) {
+    function sentTracks(parameters) {
         if (!parameters) return {};
         const values = name => parameters.filter(([key]) => key.toLowerCase() === name).map(pair => pair[1]);
         const index = values => values.length === 1 && /^\d+$/.test(values[0]) && Number(values[0]) <= 2147483647
@@ -412,10 +412,8 @@ export function createSource(configuration, sourceHost) {
         const method = methods.length ? methods[0].toLowerCase() : '';
         if (method && method !== 'encode' && method !== 'embed') return { audio };
         if (subtitles.length) return { audio, subtitle: index(subtitles) };
-        // An Encode row can be the only evidence of a burn. Several possible burns are ambiguous.
-        const burned = streams.filter(track => track.Type === 'Subtitle' && track.DeliveryMethod === 'Encode');
-        if (!method && !burned.length && audio !== undefined) return { audio, subtitle: -1 };
-        return { audio, subtitle: method !== 'embed' && burned.length === 1 ? burned[0].Index : undefined };
+        // The address names the subtitle that is drawn. The rows only say how each one would be sent.
+        return { audio, subtitle: !method && audio !== undefined ? -1 : undefined };
     }
 
     function playbackTrack(track, source, key, method) {
@@ -724,7 +722,7 @@ export function createSource(configuration, sourceHost) {
                 const sameEdition = raw && (id(source.Id) === itemId(raw.Id)
                     || (rawSources.length === 1 && id(rawSources[0] && rawSources[0].Id) === id(source.Id)));
                 const streams = tracks(source.MediaStreams);
-                const sent = sentTracks(streams, chosen.parameters);
+                const sent = sentTracks(chosen.parameters);
                 const result = Object.assign({ url: url, headers: { 'X-Emby-Token': token }, variantId: id(source.Id),
                     playSessionId: sessionId || '', playMethod: playMethod,
                     container: container(playMethod === 'DirectPlay' ? source.Container : source.TranscodingContainer),
