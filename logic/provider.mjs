@@ -530,7 +530,7 @@ export function createSource(configuration, sourceHost) {
                     users: records(users).filter(u => itemId(u.Id)).map(u => ({ id: itemId(u.Id), name: text(u.Name),
                         hasPassword: u.HasPassword !== false }))
                 }), () => ({ server: base, id: id(found.Id), name: text(found.ServerName), version: text(found.Version), users: [] }))).catch(error => {
-                if (error.redirect)
+                if (args.reportRedirect && error.redirect)
                     return { redirect: error.redirect };
                 throw error;
             });

@@ -686,13 +686,16 @@ export function run() {
     step = 'browse';
     const probe = createSource({}, { device: device });
     let probes = 0;
-    return probe.probe({ server: 'https://media.example' }, {
+    const redirectHost = {
         log: () => {}, isLogEnabled: () => false,
         http: () => {
             ++probes;
             return Promise.resolve({ status: 302, location: 'https://other.example/' });
         }
-    }).then(result => check(result.redirect === 'https://other.example/' && probes === 1,
+    };
+    return fails(() => probe.probe({ server: 'https://media.example' }, redirectHost), 'http_302').then(() =>
+        probe.probe({ server: 'https://media.example', reportRedirect: true }, redirectHost)
+    ).then(result => check(result.redirect === 'https://other.example/' && probes === 2,
         'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {

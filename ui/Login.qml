@@ -67,7 +67,7 @@ ServerLogin {
                     linkUrl = "https://emby.media/pin"
                 flow = ConnectFlow.createConnectFlow({
                                                          request: (operation, args) => provider.request(operation, args),
-                                                         approve: address => root.approveServer(address),
+                                                         approve: address => root.approveServer ? root.approveServer(address) : provider.allowOrigin(address),
                                                          closed: () => !provider || provider.closed,
                                                          complete: account => provider.complete(account),
                                                          stopTimer: () => {
