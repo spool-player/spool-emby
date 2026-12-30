@@ -379,8 +379,10 @@ function watchStateContracts() {
         }).then(() => source.report(Object.assign({ event: 'start', transition: 'restart' }, base,
             { playSessionId: 'new-session', playMethod: 'DirectPlay' }), fixture.host))
         .then(() => {
-            check(!fixture.calls.some(c => c.path === '/Sessions/Playing/Stopped' || c.path === '/Sessions/Playing'),
-                'quality restart makes no stopped or playing call');
+            const over = fixture.calls.find(c => c.path === '/Sessions/Playing/Stopped');
+            check(over && over.body.PlaySessionId === 'old-session' && over.body.PositionTicks === 1000,
+                'quality restart ends the old session, or Emby writes its old place a minute later');
+            check(!fixture.calls.some(c => c.path === '/Sessions/Playing'), 'quality restart counts no second play');
             const kill = fixture.calls.find(c => c.method === 'DELETE' && c.path === '/Videos/ActiveEncodings');
             check(kill && kill.url.includes('PlaySessionId=old-session') && kill.url.includes('DeviceId=device-1'),
                 'quality restart still ends the old transcode on the server');
@@ -391,7 +393,9 @@ function watchStateContracts() {
             return source.report(Object.assign({ event: 'stop', transition: 'restart' }, base,
                 { playMethod: 'DirectPlay' }), fixture.host);
         }).then(() => {
-            check(fixture.calls.length === 0, 'direct-play restart stop needs neither Stopped nor ActiveEncodings');
+            check(fixture.calls.length === 1 && fixture.calls[0].path === '/Sessions/Playing/Stopped',
+                'direct-play restart ends the old session without ActiveEncodings');
+            fixture.calls.length = 0;
             return source.report(Object.assign({ event: 'stop', transition: 'unknown' }, base), fixture.host);
         }).then(() => {
             check(fixture.calls[0].path === '/Sessions/Playing/Stopped',
@@ -432,6 +436,18 @@ function watchStateContracts() {
                             'Emby advance stop derives NextMediaType from the next queue item'));
                 });
         });
+}
+
+// A late second try would write the old place over that of the new stream.
+function unheardRestart() {
+    const source = account('ua', 't');
+    const fixture = server({ 'POST /Sessions/Playing/Stopped': () => respond({}, 500), 'DELETE /Videos/ActiveEncodings': {} });
+    const stop = transition => source.report({ event: 'stop', transition: transition, itemId: 'film', variantId: 'v1',
+        playSessionId: 'old', playMethod: 'Transcode', positionTicks: '1000' }, fixture.host);
+    return stop('restart').then(() => {
+        check(fixture.calls.map(call => call.method).join() === 'POST,DELETE', 'an unheard restart still ends the conversion and is not sent again');
+        return fails(() => stop('stop'), 'http_500');
+    });
 }
 
 // Emby cancels an unrelated query when a player drops its stream, and answers that one 500.
@@ -751,7 +767,7 @@ export function run() {
     return fails(() => probe.probe({ server: 'https://media.example' }, redirectHost), 'http_302').then(() =>
         probe.probe({ server: 'https://media.example', reportRedirect: true }, redirectHost)
     ).then(result => check(result.redirect === 'https://other.example/' && probes === 2,
-        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(folderBrowse).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(interruptedRead).then(audioConversion)
+        'report the redirect without following it')).then(playlistBrowse).then(collectionOrder).then(randomOrder).then(folderBrowse).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(interruptedRead).then(unheardRestart).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];

@@ -760,9 +760,9 @@ export function createSource(configuration, sourceHost) {
             const restart = args.transition === 'restart';
             // A new attempt supersedes an unfinished play even if the request fails.
             if (args.event === 'start' && !restart) countedStarts.delete(args.itemId);
-            // Quality and stream restarts keep the same play: end the old server
-            // transcode without posting Stopped or a new Playing (which raises PlayCount).
-            if (args.event === 'stop' && (restart || session && session.reported))
+            // Quality and stream restarts keep the same play: a new Playing would raise PlayCount.
+            // The old session still ends, or Emby closes it a minute later and writes its old place.
+            if (args.event === 'stop' && session && session.reported)
                 return cleanup();
             const eventName = progressEventName(args);
             lastTracks = args.event === 'stop' ? null
@@ -787,8 +787,15 @@ export function createSource(configuration, sourceHost) {
                     if (session) session.reported = true;
                     return cleanup();
                 },
-                error => args.event === 'stop' ? cleanup(true).then(() => { throw error; }, () => { throw error; })
-                    : Promise.reject(error));
+                error => {
+                    if (args.event !== 'stop') throw error;
+                    // Sent again, it would land after the place of the new stream.
+                    if (restart) {
+                        if (session) session.reported = true;
+                        return cleanup();
+                    }
+                    return cleanup(true).then(() => { throw error; }, () => { throw error; });
+                });
             function cleanup(reportFailed) {
                 return closePlayback(host, id(args.playSessionId), args.playMethod === 'Transcode' || args.playMethod === 'DirectStream', reportFailed);
             }
