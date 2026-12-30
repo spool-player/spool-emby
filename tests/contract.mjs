@@ -326,6 +326,28 @@ function containerWatchedContracts() {
         'missing or non-string LastPlayedDate maps to empty datePlayed');
 }
 
+// Emby dates a title's last play in a list only when the request names the field.
+// Spool compares that date before it sends an older mark or place.
+function listedPlayDates() {
+    step = 'dates of listed plays';
+    const date = '2026-01-01T12:00:00.0000000Z';
+    const reply = list => call => {
+        const row = { Id: 'film', Type: 'Movie', UserData: { PlaybackPositionTicks: 450000000 } };
+        if (/[?&]Fields=[^&]*\bUserDataLastPlayedDate\b/.test(decodeURIComponent(call.url)))
+            row.UserData.LastPlayedDate = date;
+        return respond(list ? [row] : { TotalRecordCount: 1, Items: [row] });
+    };
+    const emby = server({ 'GET /Users/ua/Items': reply(false), 'GET /Users/ua/Items/Resume': reply(false),
+        'GET /Users/ua/Items/Latest': reply(true), 'GET /Shows/NextUp': reply(false),
+        'GET /Shows/show/Seasons': reply(false), 'GET /Shows/show/Episodes': reply(false) });
+    const source = createSource({ server: 'https://media.example', token: 'token', userId: 'ua' }, { device: device });
+    return Object.entries({ items: { ids: ['film'] }, browse: { parentId: 'library' }, resume: {}, nextUp: {}, latest: {},
+        seasons: { seriesId: 'show' }, episodes: { seriesId: 'show', seasonId: 'season' }
+    }).reduce((done, [name, args]) => done.then(() => source[name](args, emby.host)).then(result =>
+        check(result.items.length === 1 && result.items[0].datePlayed === date, name + ' reads when a title was last played')),
+    Promise.resolve());
+}
+
 function watchStateContracts() {
     step = 'watch state legacy compatibility and restart transitions';
     const source = account('ua', 'token');
@@ -959,7 +981,7 @@ export function run() {
                     'reconnecting after a break emits userStateStale');
                 stopSocket();
             });
-        }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(capabilityAvailability).then(lanDiscovery)
+        }).then(qualityContract).then(baselineRepairs).then(containerWatchedContracts).then(watchStateContracts).then(listedPlayDates).then(capabilityAvailability).then(lanDiscovery)
         .then(metadataContracts).then(previewContracts).then(downloadContracts)
         .then(() => settingsContracts(true)).then(() => remoteContracts(true)).then(connectContracts).then(hardeningContracts)
         .then(liveTvContracts).then(relatedMediaContracts).then(catalogueContracts);

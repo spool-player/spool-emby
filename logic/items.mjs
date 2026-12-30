@@ -2,7 +2,8 @@
 // Emby JSON to Spool's normalized shapes (see sdk/provider.d.ts).
 import { array, id, itemId, object, records, text } from './dto.mjs';
 
-export const fields = 'SortName,Overview,ProductionYear,PremiereDate,EndDate,Status,DateCreated,DateLastContentAdded,'
+// Lists leave out the date of the last play unless it is named here.
+export const fields = 'UserDataLastPlayedDate,SortName,Overview,ProductionYear,PremiereDate,EndDate,Status,DateCreated,DateLastContentAdded,'
     + 'ImageTags,BackdropImageTags,ParentBackdropImageTags,ParentThumbImageTag,SeriesPrimaryImageTag,UserData,'
     + 'RunTimeTicks,ChildCount,RecursiveItemCount,LocationType,Genres,Tags,Studios,ProviderIds,'
     + 'OfficialRating,CommunityRating,CriticRating,AlbumPrimaryImageTag';
