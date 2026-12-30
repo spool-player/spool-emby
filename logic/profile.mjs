@@ -4,7 +4,8 @@
 import { records, text } from './dto.mjs';
 import { videoStreams } from './items.mjs';
 
-const hlsPreference = ['hevc', 'h264', 'av1', 'vp9'];
+// What .ts carries; Emby converts AV1 and VP9.
+const hlsPreference = ['hevc', 'h264'];
 const textSubtitles = ['srt', 'ass', 'ssa', 'vtt'];
 const subtitleFormats = textSubtitles.concat('pgssub', 'dvdsub', 'dvbsub');
 
@@ -36,9 +37,11 @@ export function deviceProfile(context, inLocalNetwork) {
         MaxStaticBitrate: bitrate,
         MusicStreamingTranscodingBitrate: Math.min(bitrate, 320000),
         DirectPlayProfiles: directPlay,
+        // Not .mp4: after a jump Emby's pieces start at zero again and only a new start
+        // piece says where they belong, so playback never went on there.
         TranscodingProfiles: (output.length ? [{
-            Type: 'Video', Container: 'mp4', Protocol: 'hls', Context: 'Streaming',
-            AudioCodec: 'aac,ac3,eac3,mp3,flac,opus,dts,truehd', VideoCodec: output.join(','),
+            Type: 'Video', Container: 'ts', Protocol: 'hls', Context: 'Streaming',
+            AudioCodec: 'aac,ac3,eac3,mp3', VideoCodec: output.join(','),
             MaxAudioChannels: '6', MinSegments: 2, BreakOnNonKeyFrames: false
         }] : []).concat([
             { Type: 'Audio', Container: 'ts', Protocol: 'hls', Context: 'Streaming', AudioCodec: 'aac' },
