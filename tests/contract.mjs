@@ -566,6 +566,48 @@ function collectionOrder() {
     }).then(url => check(url.includes('SortBy=SortName'), 'every other listing is sorted by name'));
 }
 
+// Random: the server draws anew for every request, the listing must not.
+function randomOrder() {
+    const library = Array.from({ length: 2350 }, (value, index) => ({ Id: 'film-' + index, Name: 'Film ' + index }));
+    const fixture = server({ 'GET /Users/ua/Items': call => {
+        const values = {};
+        for (const pair of call.url.split('?')[1].split('&'))
+            values[pair.split('=')[0]] = decodeURIComponent(pair.split('=')[1]);
+        const found = values.Ids ? library.filter(row => values.Ids.split(',').includes(row.Id)) : library.slice();
+        if (values.SortBy === 'Random')
+            found.sort(() => Math.random() - 0.5);
+        const at = Number(values.StartIndex);
+        return respond({ TotalRecordCount: found.length, Items: found.slice(at, at + Number(values.Limit)) });
+    } });
+    const source = createSource({ server: 'https://media.example', userId: 'ua', token: 't' }, fixture.host);
+    const browse = args => source.browse(Object.assign({ parentId: 'movies', collectionType: 'movies', sortBy: 'Random',
+        limit: 100 }, args), fixture.host);
+    const ids = page => page.items.map(row => row.id);
+    const all = (seed, cursor, found = []) => browse({ seed: seed, cursor: cursor }).then(page => {
+        check(page.seed === seed && page.seekable === Boolean(seed) && page.total === 2350,
+            'rows can be asked for by number only in an order that was named');
+        const next = found.concat(ids(page));
+        return page.exhausted ? next : all(seed, page.cursor, next);
+    });
+    let one;
+    return all('one').then(found => {
+        one = found;
+        check(found.length === 2350 && new Set(found).size === 2350, 'every title comes once');
+        check(found.slice(0, 100).some(key => Number(key.slice(5)) > 1000), 'in an order of the whole library');
+        const before = fixture.calls.length;
+        return browse({ seed: 'one', offset: 1200 }).then(page => {
+            check(ids(page).join() === one.slice(1200, 1300).join() && fixture.calls.length === before + 1,
+                'a jump lands in the same order and asks for nothing but its rows');
+        });
+    }).then(() => all('two')).then(found => {
+        check(new Set(found).size === 2350 && found.join() !== one.join(), 'the next visit has an order of its own');
+        return all(undefined);
+    }).then(found => {
+        check(new Set(found).size === 2350, 'a Spool that names no order sees every title once, too');
+        return fails(() => browse({ cursor: '100' }), 'invalid_cursor');
+    });
+}
+
 export function run() {
     step = 'inherited artwork owners';
     const inherited = { Id: 'episode', Type: 'Episode', SeriesId: 'series',
@@ -641,7 +683,7 @@ export function run() {
     });
 
     step = 'browse';
-    return playlistBrowse().then(collectionOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
+    return playlistBrowse().then(collectionOrder).then(randomOrder).then(artistBrowse).then(datedPlay).then(recoveredPlay).then(audioConversion)
         .then(() => Promise.all([a.browse({ limit: 1 }, emby.host), b.browse({ limit: 1 }, emby.host)]))
         .then(pages => {
             const page = pages[0];

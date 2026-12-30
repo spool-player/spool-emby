@@ -8,6 +8,7 @@ import { connect, remoteCommands } from './events.mjs';
 import { tickInteger, wireJson } from './wire.mjs';
 import { createCatalogue } from './catalogue.mjs';
 import { createSettings } from './settings.mjs';
+import { createShuffle } from './shuffle.mjs';
 import { createRemote } from './remote.mjs';
 import { createConnect } from './connect.mjs';
 import { createDownloads } from './downloads.mjs';
@@ -263,6 +264,24 @@ export function createSource(configuration, sourceHost) {
                 mapped.seekable = Array.isArray(result.Items) && mapped.total !== null && mapped.items.length === rows(result).length
                     && mapped.items.length === Math.min(limit, Math.max(0, mapped.total - first));
             return mapped;
+        });
+    }
+
+    const shuffle = createShuffle((start, limit, parameters) => request(sourceHost, 'GET', userPath('/Items'),
+        Object.assign({ UserId: userId }, parameters, { SortBy: 'SortName', SortOrder: 'Ascending', Fields: '',
+            EnableImages: false, EnableUserData: false, EnableTotalRecordCount: true, StartIndex: start, Limit: limit })));
+
+    function shuffledItems(host, args, parameters) {
+        return shuffle(args, parameters).then(part => {
+            const found = part.ids.length ? list(host, userPath('/Items'), { limit: part.ids.length }, { Ids: part.ids.join(',') })
+                : Promise.resolve({ items: [] });
+            return found.then(page => {
+                const rows = new Map(page.items.map(row => [row.id, row]));
+                const items = part.ids.map(key => rows.get(key)).filter(Boolean);
+                // Spool may ask for any row only of the order it named.
+                return { items: items, total: part.total, cursor: part.cursor, exhausted: part.cursor === null,
+                    seed: args.seed, seekable: Boolean(args.seed) && items.length === part.ids.length };
+            });
         });
     }
 
@@ -544,6 +563,8 @@ export function createSource(configuration, sourceHost) {
                 parameters.NameLessThan = 'A';
             else if (filters.alphabet)
                 parameters.NameStartsWith = filters.alphabet;
+            if (args.sortBy === 'Random')
+                return shuffledItems(host, args, parameters);
             // Items are positional: Spool may fetch only the rows on screen.
             return list(host, userPath('/Items'), args, parameters, true);
         },
