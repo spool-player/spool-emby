@@ -12,9 +12,9 @@ function failure(operation, expected) {
         error => check(error.message === expected, 'expected ' + expected + ', got ' + error.message));
 }
 function deferred() {
-    let resolve;
-    const promise = new Promise(done => { resolve = done; });
-    return { promise: promise, resolve: resolve };
+    let resolve, reject;
+    const promise = new Promise((done, fail) => { resolve = done; reject = fail; });
+    return { promise: promise, resolve: resolve, reject: reject };
 }
 
 export function connectContracts() {
@@ -169,6 +169,16 @@ function flowContracts() {
     }).then(() => {
         check(state.pin === 'fresh', 'new-code request supersedes stale creation');
         const poll = fire();
+        pending.reject('network_error');
+        return poll;
+    }).then(() => {
+        check(timer && state.pin === 'fresh', 'network failure keeps the same code and tries again');
+        const poll = fire();
+        pending.reject(new Error('http_503'));
+        return poll;
+    }).then(() => {
+        check(timer && state.pin === 'fresh', 'server failure keeps the code');
+        const poll = fire();
         pending.resolve({ confirmed: false, expired: false });
         return poll;
     }).then(() => {
@@ -200,6 +210,21 @@ function flowContracts() {
         return selected.then(() => check(requestCount === before && !completeCount,
             'cancelled origin approval cannot begin a media-server exchange'));
     }).then(() => {
+        operation = flow.start();
+        pending.resolve({ pin: 'limit' });
+        return operation;
+    }).then(() => {
+        let chain = Promise.resolve();
+        for (let i = 0; i < 4; ++i) {
+            chain = chain.then(() => {
+                const poll = fire();
+                pending.reject('network_error');
+                return poll;
+            });
+        }
+        return chain;
+    }).then(() => {
+        check(state.phase === 'error' && !timer && !state.pin, 'stop after three retries');
         operation = flow.start();
         pending.resolve({ pin: 'closing' });
         return operation;

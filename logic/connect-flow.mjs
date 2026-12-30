@@ -3,6 +3,7 @@
 // and every completion carry a generation; cancelling never completes a login.
 export function createConnectFlow(ui) {
     let generation = 0;
+    let failures = 0;
     let pin = '';
     let memberships = [];
     let phase = 'idle';
@@ -14,6 +15,7 @@ export function createConnectFlow(ui) {
     function current(id) { return generation === id && !ui.closed(); }
     function cancel() {
         ++generation;
+        failures = 0;
         ui.stopTimer();
         pin = '';
         memberships = [];
@@ -44,6 +46,7 @@ export function createConnectFlow(ui) {
         return ui.request('connectPoll', { pin: pin }).then(result => {
             if (!current(id))
                 return;
+            failures = 0;
             if (result.expired)
                 throw new Error('connect_expired');
             if (!result.confirmed) {
@@ -62,7 +65,15 @@ export function createConnectFlow(ui) {
                 busy = false;
                 publish();
             });
-        }).catch(error => fail(id, error));
+        }).catch(error => {
+            if (!current(id))
+                return;
+            const code = typeof error === 'string' ? error : error && (error.code || error.message);
+            if (phase === 'pin' && /^(network_error|operation_timeout|http_5[0-9]{2})$/.test(code) && ++failures <= 3)
+                schedule(id);
+            else
+                fail(id, error);
+        });
     }
     function start() {
         cancel();

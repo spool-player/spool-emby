@@ -17,6 +17,8 @@ function form(values) {
 function json(response) {
     if (!response || !Number.isInteger(response.status))
         throw new Error('connect_unavailable');
+    if (response.status >= 500 && response.status < 600)
+        throw new Error('http_' + response.status);
     if (response.status < 200 || response.status >= 300)
         throw new Error(response.status === 404 || response.status === 410 ? 'connect_expired' : 'connect_unavailable');
     try {
