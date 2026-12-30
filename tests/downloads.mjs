@@ -18,8 +18,9 @@ export function downloadContracts() {
     let policy = { EnableContentDownloading: true, EnableVideoPlaybackTranscoding: true,
         EnableAudioPlaybackTranscoding: true, EnableSyncTranscoding: true };
     let sources = ['theatrical', 'extended'].map(id => ({ Id: id, Name: id, Protocol: 'File', Container: 'mkv',
-        Size: 1234567, MediaStreams: [{ Type: 'Video', Codec: 'hevc', Height: 2160 }] }));
+        Size: 1234567, RunTimeTicks: '72000000000', MediaStreams: [{ Type: 'Video', Codec: 'hevc', Height: 2160 }] }));
     let multipart = false;
+    let denied = false;
     let hls = false;
     const calls = [];
     const logs = [];
@@ -34,6 +35,7 @@ export function downloadContracts() {
             if (path === '/Users/u') return response({ Id: 'u', Policy: policy });
             if (path === '/Users/u/Items/film')
                 return response({ Id: 'film', Name: 'Film', MediaType: 'Video', PartCount: multipart ? 2 : 1,
+                    CanDownload: !denied,
                     MediaSources: sources });
             if (path === '/Items/film/PlaybackInfo') {
                 check(body.IsPlayback === false && !body.EnableDirectPlay && !body.EnableDirectStream
@@ -68,7 +70,7 @@ export function downloadContracts() {
         return source.download({ itemId: 'film', mode: 'original', variantId: 'extended' }, host);
     }).then(plan => {
         check(parameters(plan.url).MediaSourceId === 'extended' && parameters(plan.url).Static === 'true'
-            && plan.container === 'mkv' && plan.size === 1234567 && !plan.cleanup,
+            && plan.container === 'mkv' && plan.size === 1234567 && plan.runtimeTicks === '72000000000' && !plan.cleanup,
             'original copy identifies the chosen source and never creates an encoder');
         return source.download(Object.assign({}, args, { variantId: 'extended' }), host);
     }).then(plan => {
@@ -102,18 +104,22 @@ export function downloadContracts() {
         return fails(() => source.download({ itemId: 'film', mode: 'original', variantId: 'missing' }, host),
             'selected_variant_unavailable');
     }).then(() => {
+        denied = true;
+        return fails(() => source.download({ itemId: 'film', mode: 'original', variantId: 'extended' }, host), 'download_unavailable');
+    }).then(() => {
+        denied = false;
         policy.EnableContentDownloading = false;
-        return fails(() => source.browserDownload(args, host), 'download_not_permitted');
+        return fails(() => source.browserDownload(args, host), 'download_forbidden');
     }).then(() => {
         const before = calls.filter(call => call.path === '/Items/film/PlaybackInfo').length;
         return fails(() => source.download(Object.assign({}, args, { variantId: 'extended' }), host),
-            'download_not_permitted').then(() => check(calls.filter(call => call.path === '/Items/film/PlaybackInfo').length === before,
+            'download_forbidden').then(() => check(calls.filter(call => call.path === '/Items/film/PlaybackInfo').length === before,
                 'denied downloads do not negotiate an encoder'));
     }).then(() => {
         policy.EnableContentDownloading = true;
         policy.EnableVideoPlaybackTranscoding = false;
         return fails(() => source.download(Object.assign({}, args, { variantId: 'extended' }), host),
-            'download_transcode_not_permitted');
+            'download_transcode_forbidden');
     }).then(() => {
         const messages = JSON.stringify(logs);
         check(messages.indexOf('secret') < 0 && messages.indexOf('https://') < 0 && logs.length > 0,

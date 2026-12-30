@@ -65,7 +65,8 @@ progressive profile fails explicitly; no playlist-to-file fallback is used.
 Audio originals are supported, but this video encoding profile does not offer
 audio-only conversion.
 
-Every request rechecks `EnableContentDownloading` and item download denial.
+Every request rechecks `EnableContentDownloading` (`download_forbidden`) and the item's own
+denial (`download_unavailable`).
 Conversion also requires video/audio transcoding permission and respects
 explicit `EnableSyncTranscoding: false`. The server still enforces its own
 licensing, concurrency and access rules. Download devices/sessions are separate
@@ -253,6 +254,9 @@ bodies never pass through JavaScript. Servers or proxies that deny this endpoint
 payload fail the probe, leaving the existing preference/measurement unchanged.
 
 Start, progress and stop reports preserve Emby's play session, media source and subtitle-off state.
+Emby keeps the place of a song or an audiobook only in a library whose option for
+resuming audio is on (`EnableAudioResume`, off by default).
+
 Playback negotiation, reports and resume writes encode decimal tick positions as
 exact signed 64-bit JSON numbers, without a floating-point conversion. Malformed
 or out-of-range positions fail before sending a request.

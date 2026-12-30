@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Offline files use their own HTTP profile and device/session, never playback HLS.
 import { id, itemId, text } from './dto.mjs';
-import { mediaSources, videoStreams } from './items.mjs';
+import { mediaSources, ticks, videoStreams } from './items.mjs';
 
 export function createDownloads({ request, userPath, segment, query, streamUrl, server, token, device, userId }) {
     let sequence = 0;
@@ -76,9 +76,12 @@ export function createDownloads({ request, userPath, segment, query, streamUrl, 
                     if (itemId(user.Id) !== userId)
                         throw new Error('download_not_permitted');
                     const policy = user.Policy || {};
-                    if (policy.EnableContentDownloading !== true || raw.CanDownload === false) {
+                    // Spool takes the first as said of everything the account asks for.
+                    const refusal = policy.EnableContentDownloading !== true ? 'download_forbidden'
+                        : raw.CanDownload === false ? 'download_unavailable' : '';
+                    if (refusal) {
                         host.log('warn', 'Emby download denied by server permissions', { mode: args.mode });
-                        throw new Error('download_not_permitted');
+                        throw new Error(refusal);
                     }
                     const sources = mediaSources(raw.MediaSources);
                     const eligible = sources.filter(source => finite(raw, source));
@@ -110,12 +113,14 @@ export function createDownloads({ request, userPath, segment, query, streamUrl, 
                         host.log('debug', 'Emby original download selected');
                         return { url: server + '/emby/' + (audio ? 'Audio/' : 'Videos/')
                             + segment(args.itemId) + '/stream?' + query({ Static: true, MediaSourceId: source.Id }),
-                        headers: { 'X-Emby-Token': token }, container: container,
+                        headers: { 'X-Emby-Token': token }, container: container, runtimeTicks: ticks(source.RunTimeTicks),
                         size: Number.isSafeInteger(source.Size) && source.Size > 0 ? source.Size : undefined };
                     }
-                    if (audio || policy.EnableVideoPlaybackTranscoding !== true
+                    if (audio)
+                        throw new Error('download_transcode_unavailable');
+                    if (policy.EnableVideoPlaybackTranscoding !== true
                         || policy.EnableAudioPlaybackTranscoding !== true || policy.EnableSyncTranscoding === false)
-                        throw new Error('download_transcode_not_permitted');
+                        throw new Error('download_transcode_forbidden');
                     const downloadDevice = devicePrefix + Date.now().toString(36) + '-' + (++sequence);
                     host.log('trace', 'Negotiating Emby finite HTTP download', { mode: args.mode,
                         maxBitrate: args.maxBitrate || 8000000, maxHeight: args.maxHeight || 0 });
@@ -142,7 +147,7 @@ export function createDownloads({ request, userPath, segment, query, streamUrl, 
                         active.set(downloadDevice, sessionId);
                         host.log('debug', 'Emby progressive download ready', { container: 'mp4', protocol: 'http' });
                         return { url: url, container: 'mp4', headers: { 'X-Emby-Token': token },
-                            cleanup: { deviceId: downloadDevice, playSessionId: sessionId } };
+                            runtimeTicks: ticks(source.RunTimeTicks), cleanup: { deviceId: downloadDevice, playSessionId: sessionId } };
                     });
                 });
         },

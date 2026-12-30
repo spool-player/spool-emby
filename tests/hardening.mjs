@@ -386,7 +386,7 @@ function malformedDownload() {
         original,
         result => {
             check(result.url.includes('/Audio/'), 'finite audio originals still download');
-            return fails(encode, 'download_transcode_not_permitted');
+            return fails(encode, 'download_transcode_unavailable');
         },
         () => {
             user = Object.assign({}, user, { Id: 'someone-else' });
