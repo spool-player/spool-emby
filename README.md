@@ -334,8 +334,21 @@ against an authorized real Emby server.
 
 ## Releasing
 
-Release **0.1.16** adds **Download in browser** on supported desktops. The link includes
-your reusable sign-in key. Spool asks before opening it.
+Release **0.1.18** needs Spool 0.12.0 or later. It adds:
+
+- **Download in browser** on supported desktops. The link includes your reusable sign-in
+  key. Spool asks before opening it.
+- Spool says why a download is refused.
+- Songs above your quality limit play in a form you can seek in.
+- Albums open in disc and track order. Search finds more series.
+- A play counts once, also after a lost connection or offline, and carries its real date.
+- Sign in with an address copied from the browser; the usual ports are tried by themselves.
+  Emby Connect keeps its PIN through short failures.
+- Live TV returns after a failed check and frees tuners it no longer uses.
+
+With Spool after 0.13.0, playlists, collections and artists show everything in the right
+order, random lists show each title once, skip buttons fit the version that plays, and
+audiobooks (`m4b`) can be saved.
 
 Release **0.1.14** needs a Spool build that knows the `liveTv` capability; older
 builds refuse the package and keep the provider they have. Publish it in the store
